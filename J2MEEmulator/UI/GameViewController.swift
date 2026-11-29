@@ -2390,7 +2390,6 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         j2me_input_reset()
         j2me_render_set_split_view(isSplitViewEnabled ? 1 : 0)
         j2me_render_set_fps_limit(Int32(session.fps))
-        DecadeBackgroundKeeper.shared.updateNowPlayingGame(name: session.appName)
         let treo = DecadeBackgroundKeeper.shared.isTreoActive
         isKeepAwake = treo
         UIApplication.shared.isIdleTimerDisabled = treo

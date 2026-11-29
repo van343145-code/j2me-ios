@@ -225,43 +225,10 @@ s32 host_2_ip(c8 *hostname, c8 *buf, s32 buflen) {
     WSADATA wsaData;
     WSAStartup(MAKEWORD(1, 1), &wsaData);
 #endif  /*  WIN32  */
-    struct addrinfo hints;
-    struct addrinfo *result, *rp;
-    s32 s;
-    struct sockaddr_in *ipv4;
-    struct sockaddr_in6 *ipv6;
-
-    /* Obtain address(es) matching host/port */
-    memset(&hints, 0, sizeof(struct addrinfo));
-    hints.ai_family = AF_UNSPEC;    /* Allow IPv4 or IPv6 */
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_CANONNAME;
-    hints.ai_protocol = IPPROTO_TCP;
-
-    s = getaddrinfo(hostname, NULL, &hints, &result);
-    if (s != 0) {
-        jvm_printf("getaddrinfo: %s\n", gai_strerror(s));
+    if (jvm_bridge_is_proxy_config_broken(NULL, 0)) {
         return -1;
     }
-
-    for (rp = result; rp != NULL; rp = rp->ai_next) {
-        switch (rp->ai_family) {
-            case AF_INET:
-                ipv4 = (struct sockaddr_in *) rp->ai_addr;
-                inet_ntop(rp->ai_family, &ipv4->sin_addr, buf, buflen);
-                break;
-            case AF_INET6:
-                ipv6 = (struct sockaddr_in6 *) rp->ai_addr;
-                inet_ntop(rp->ai_family, &ipv6->sin6_addr, buf, buflen);
-                break;
-        }
-
-        //printf("[IPv%d]%s\n", rp->ai_family == AF_INET ? 4 : 6, buf);
-    }
-
-    /* No longer needed */
-    freeaddrinfo(result);
-    return 0;
+    return decade_host_2_ip_timeout(hostname, buf, buflen, DECADE_PROXY_DNS_TIMEOUT_MS);
 }
 
 
@@ -728,7 +695,9 @@ s32 org_mini_net_SocketNative_sslc_connect(Runtime *runtime, JClass *clazz) {
     Instance *host_arr = (Instance *) localvar_getRefer(runtime->localvar, 1);
     Instance *port_arr = (Instance *) localvar_getRefer(runtime->localvar, 2);
     if (jbyte_arr && host_arr && port_arr) {
-        ret = sslc_connect((SSLC_Entry *) jbyte_arr->arr_body, host_arr->arr_body, port_arr->arr_body);
+        jthread_block_enter(runtime);
+        ret = sslc_connect_with_runtime(runtime, (SSLC_Entry *) jbyte_arr->arr_body, host_arr->arr_body, port_arr->arr_body);
+        jthread_block_exit(runtime);
     }
     push_int(runtime->stack, ret);
 #if _JVM_DEBUG_LOG_LEVEL > 5
@@ -742,7 +711,11 @@ s32 org_mini_net_SocketNative_sslc_close(Runtime *runtime, JClass *clazz) {
     s32 ret = -1;
     Instance *jbyte_arr = (Instance *) localvar_getRefer(runtime->localvar, 0);
     if (jbyte_arr) {
-        ret = sslc_close((SSLC_Entry *) jbyte_arr->arr_body);
+        SSLC_Entry *entry = (SSLC_Entry *) jbyte_arr->arr_body;
+        if (entry->server_fd.fd >= 0) {
+            decade_proxy_untrack_socket(jvm_bridge_get_jvm_slot(runtime->jvm), entry->server_fd.fd);
+        }
+        ret = sslc_close(entry);
     }
     push_int(runtime->stack, ret);
 #if _JVM_DEBUG_LOG_LEVEL > 5

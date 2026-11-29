@@ -2,38 +2,30 @@
 //  AppDelegate.swift
 //  J2MEEmulator
 //
-//  Clean lifecycle management:
-//  - No automatic GPS / CLLocationManager wakeups on launch
-//  - No background audio / network keepalive spinning while idle on the home screen
-//  - Keeps all Decade UI notifications & orientation forwarding intact
+//  Clean lifecycle management matching J2me.iOS.AppDelegate:
+//  - Pure audio background keepalive via DecadeBackgroundKeeper
+//  - Keeps orientation forwarding intact
 //
 
 import UIKit
-import UserNotifications
 
 @main
-class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
-
-        // Dọn sạch thông báo cũ từ phiên trước nếu còn tồn đọng
-        DecadeBackgroundKeeper.shared.clearLockScreenNotification()
         return true
     }
 
-    // Khi app đang mở (Foreground), KHÔNG hiển thị banner để tránh làm phiền khi đang chơi game
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([])
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        DecadeBackgroundKeeper.shared.onSceneDidEnterBackground()
     }
 
-    // Khi người dùng tắt/thoát app, lập tức dừng audio nền và xóa sạch thông báo
+    func applicationWillEnterForeground(_ application: UIApplication) {
+        DecadeBackgroundKeeper.shared.foreground()
+    }
+
     func applicationWillTerminate(_ application: UIApplication) {
-        DecadeBackgroundKeeper.shared.stopKeepalive()
-        DecadeBackgroundKeeper.shared.clearLockScreenNotification()
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        DecadeBackgroundKeeper.shared.stop()
     }
 
     // Allow GameViewController to rotate freely while keeping list/config screens portrait

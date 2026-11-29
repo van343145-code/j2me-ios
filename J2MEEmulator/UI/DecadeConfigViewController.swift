@@ -53,9 +53,6 @@ class DecadeConfigViewController: UIViewController {
     private let proxyStatusLabel = UILabel()
     private let fillScreenSwitch = UISwitch()
     private let treoSwitch = UISwitch()
-    private let exclusiveAudioSwitch = UISwitch()
-    private let autoCleanRamSwitch = UISwitch()
-    private let soundSwitch = UISwitch()
 
     init(app: AppsListViewController.AppInfo, onStart: ((Int, Int, Int) -> Void)? = nil) {
         self.app = app
@@ -394,41 +391,11 @@ class DecadeConfigViewController: UIViewController {
             iconBg: UIColor(red: 0.88, green: 0.95, blue: 0.88, alpha: 1.0),
             iconTint: UIColor(red: 0.18, green: 0.50, blue: 0.20, alpha: 1.0),
             title: "Treo Khi Ra Ngoài (24/24)",
-            subtitle: "Tự Nhớ Chạy Ẩn Đa Nhiệm & Khóa Màn Hình",
+            subtitle: "Giữ Audio Nền & Không Tắt Màn Hình",
             toggle: treoSwitch,
             action: #selector(treoSwitchChanged(_:))
         )
         cardStack.addArrangedSubview(treoRow)
-
-        // Divider
-        cardStack.addArrangedSubview(makeDivider())
-
-        // Item 2b: Tự Động Dọn RAM (Giải phóng bộ nhớ định kỳ khi treo lâu)
-        let ramRow = makeToggleRow(
-            icon: "sparkles",
-            iconBg: UIColor(red: 0.88, green: 0.96, blue: 0.95, alpha: 1.0),
-            iconTint: UIColor(red: 0.00, green: 0.54, blue: 0.48, alpha: 1.0),
-            title: "Tự Động Dọn RAM",
-            subtitle: "Giải Phóng Bộ Nhớ Khi Treo Lâu",
-            toggle: autoCleanRamSwitch,
-            action: #selector(autoCleanRamSwitchChanged(_:))
-        )
-        cardStack.addArrangedSubview(ramRow)
-
-        // Divider
-        cardStack.addArrangedSubview(makeDivider())
-
-        // Item 3: Âm Thanh Game (Nhạc Nền Và Tiếng Hiệu Ứng)
-        let soundRow = makeToggleRow(
-            icon: "speaker.wave.2.fill",
-            iconBg: UIColor(red: 1.0, green: 0.94, blue: 0.86, alpha: 1.0),
-            iconTint: UIColor(red: 0.95, green: 0.55, blue: 0.15, alpha: 1.0),
-            title: "Âm Thanh Game",
-            subtitle: "Nhạc Nền Và Tiếng Hiệu Ứng",
-            toggle: soundSwitch,
-            action: #selector(soundSwitchChanged(_:))
-        )
-        cardStack.addArrangedSubview(soundRow)
 
         // Divider
         cardStack.addArrangedSubview(makeDivider())
@@ -689,27 +656,6 @@ class DecadeConfigViewController: UIViewController {
         saveValues()
     }
 
-    @objc private func exclusiveAudioSwitchChanged(_ sender: UISwitch) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        DecadeBackgroundKeeper.shared.setExclusiveAudioMode(sender.isOn)
-        saveValues()
-    }
-
-    @objc private func autoCleanRamSwitchChanged(_ sender: UISwitch) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        DecadeBackgroundKeeper.shared.setAutoCleanRamActive(sender.isOn)
-        if sender.isOn {
-            DecadeBackgroundKeeper.shared.performRamCleanup(completion: nil)
-        }
-        saveValues()
-    }
-
-    @objc private func soundSwitchChanged(_ sender: UISwitch) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        UserDefaults.standard.set(sender.isOn, forKey: "decade_game_sound")
-        saveValues()
-    }
-
     @objc private func keyboardSettingsTapped() {
         let setupVC = DecadeKeyboardSetupViewController(
             gameId: gid,
@@ -822,19 +768,10 @@ class DecadeConfigViewController: UIViewController {
         // Treo khi ra ngoài: Mặc định luôn là TRUE
         treoSwitch.isOn = DecadeBackgroundKeeper.shared.isTreoActive
 
-        // Khóa cứng Audio độc quyền: Mặc định FALSE (Mix app khác)
-        exclusiveAudioSwitch.isOn = DecadeBackgroundKeeper.shared.isExclusiveAudioMode
-
         // Co Giãn Kín Màn Hình: Mặc định tắt (FALSE) để giữ chuẩn form game gốc không méo hình
         let savedFill = defaults.object(forKey: "decade_fill_screen_\(gid)") as? Bool
             ?? !(defaults.object(forKey: "aspect_\(gid)") as? Bool ?? true)
         fillScreenSwitch.isOn = savedFill
-
-        // Tự động dọn RAM: Mặc định luôn là TRUE
-        autoCleanRamSwitch.isOn = DecadeBackgroundKeeper.shared.isAutoCleanRamActive
-
-        // Âm thanh game: Mặc định TRUE
-        soundSwitch.isOn = defaults.object(forKey: "decade_game_sound") as? Bool ?? true
 
         // Keyboard status
         refreshKeyboardStatusLabel()
@@ -857,8 +794,6 @@ class DecadeConfigViewController: UIViewController {
         j2me_render_set_fps_limit(Int32(sFps))
 
         DecadeBackgroundKeeper.shared.setTreoActive(treoSwitch.isOn)
-        DecadeBackgroundKeeper.shared.setExclusiveAudioMode(exclusiveAudioSwitch.isOn)
-        defaults.set(soundSwitch.isOn, forKey: "decade_game_sound")
         defaults.set(fillScreenSwitch.isOn, forKey: "decade_fill_screen_\(gid)")
         defaults.set(!fillScreenSwitch.isOn, forKey: "aspect_\(gid)")
         defaults.synchronize()
@@ -873,10 +808,7 @@ class DecadeConfigViewController: UIViewController {
                 "scale": sRes,
                 "fps": sFps,
                 "treo": treoSwitch.isOn,
-                "exclusiveAudio": exclusiveAudioSwitch.isOn,
-                "cleanRam": autoCleanRamSwitch.isOn,
-                "fillScreen": fillScreenSwitch.isOn,
-                "sound": soundSwitch.isOn
+                "fillScreen": fillScreenSwitch.isOn
             ]
         )
     }

@@ -76,6 +76,10 @@ static ServerRedirectRule g_server_rules[MAX_SERVER_RULES];
 static int g_server_rules_count = 0;
 static pthread_mutex_t g_server_override_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* Global fail-closed state when ProxyStore fails to read config */
+static int g_proxy_config_broken = 0;
+static char g_proxy_config_error[256] = {0};
+
 /* 3D supersampling scale — shared by M3G (reads directly) and MC3D (via system property) */
 int g_render_3d_scale = 1;
 
@@ -388,6 +392,29 @@ int jvm_bridge_is_slot_running(int slot) {
     return 0;
 }
 
+void jvm_bridge_set_proxy_config_broken(int broken, const char *reason) {
+    pthread_mutex_lock(&g_slots_lock);
+    g_proxy_config_broken = broken ? 1 : 0;
+    if (broken && reason && reason[0] != '\0') {
+        snprintf(g_proxy_config_error, sizeof(g_proxy_config_error), "%s", reason);
+    } else if (broken) {
+        snprintf(g_proxy_config_error, sizeof(g_proxy_config_error), "Không đọc được cấu hình proxy, chặn kết nối để không lộ IP thật");
+    } else {
+        g_proxy_config_error[0] = '\0';
+    }
+    pthread_mutex_unlock(&g_slots_lock);
+}
+
+int jvm_bridge_is_proxy_config_broken(char *out_reason, int out_len) {
+    pthread_mutex_lock(&g_slots_lock);
+    int broken = g_proxy_config_broken;
+    if (out_reason && out_len > 0) {
+        snprintf(out_reason, (size_t)out_len, "%s", g_proxy_config_error);
+    }
+    pthread_mutex_unlock(&g_slots_lock);
+    return broken;
+}
+
 void jvm_bridge_set_slot_proxy(int slot, int type, const char *host, int port, const char *user, const char *pass) {
     if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return;
     pthread_mutex_lock(&g_slots_lock);
@@ -416,15 +443,21 @@ void jvm_bridge_set_slot_proxy(int slot, int type, const char *host, int port, c
 int jvm_bridge_get_slot_proxy(int slot, int *out_type, char *out_host, int host_len, int *out_port, char *out_user, int user_len, char *out_pass, int pass_len) {
     if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return 0;
     pthread_mutex_lock(&g_slots_lock);
+    if (g_slots[slot].proxy.type == DECADE_PROXY_TYPE_BLOCKED) {
+        if (out_type) *out_type = DECADE_PROXY_TYPE_BLOCKED;
+        if (out_host && host_len > 0) snprintf(out_host, (size_t)host_len, "%s", g_slots[slot].proxy.host);
+        pthread_mutex_unlock(&g_slots_lock);
+        return DECADE_PROXY_TYPE_BLOCKED;
+    }
     if (g_slots[slot].proxy.type < 0 || g_slots[slot].proxy.port <= 0 || g_slots[slot].proxy.host[0] == '\0') {
         pthread_mutex_unlock(&g_slots_lock);
         return 0;
     }
     if (out_type) *out_type = g_slots[slot].proxy.type;
     if (out_port) *out_port = g_slots[slot].proxy.port;
-    if (out_host && host_len > 0) snprintf(out_host, host_len, "%s", g_slots[slot].proxy.host);
-    if (out_user && user_len > 0) snprintf(out_user, user_len, "%s", g_slots[slot].proxy.user);
-    if (out_pass && pass_len > 0) snprintf(out_pass, pass_len, "%s", g_slots[slot].proxy.pass);
+    if (out_host && host_len > 0) snprintf(out_host, (size_t)host_len, "%s", g_slots[slot].proxy.host);
+    if (out_user && user_len > 0) snprintf(out_user, (size_t)user_len, "%s", g_slots[slot].proxy.user);
+    if (out_pass && pass_len > 0) snprintf(out_pass, (size_t)pass_len, "%s", g_slots[slot].proxy.pass);
     pthread_mutex_unlock(&g_slots_lock);
     return 1;
 }
@@ -433,8 +466,9 @@ void jvm_bridge_disconnect_slot_sockets(int slot) {
     decade_proxy_disconnect_slot_sockets(slot);
 }
 
-void jvm_bridge_refresh_all_sockets(void) {
-    decade_proxy_refresh_all_sockets();
+int jvm_bridge_test_proxy(int type, const char *host, int port, const char *user, const char *pass,
+                          int *out_latency_ms, char *out_err, int err_len) {
+    return decade_proxy_test(type, host, port, user, pass, out_latency_ms, out_err, err_len);
 }
 
 // ============================================================
@@ -529,19 +563,90 @@ int jvm_bridge_get_tab_proxy(int slot, const char *tab_prefix, int *out_type, ch
         }
     }
 
-    if (!found || found->type < 0 || found->port <= 0 || found->host[0] == '\0') {
+    if (!found) {
+        pthread_mutex_unlock(&g_slots_lock);
+        return 0;
+    }
+
+    if (found->type == DECADE_PROXY_TYPE_BLOCKED) {
+        if (out_type) *out_type = DECADE_PROXY_TYPE_BLOCKED;
+        if (out_host && host_len > 0) snprintf(out_host, (size_t)host_len, "%s", found->host);
+        pthread_mutex_unlock(&g_slots_lock);
+        return DECADE_PROXY_TYPE_BLOCKED;
+    }
+
+    if (found->type < 0 || found->port <= 0 || found->port > 65535 || found->host[0] == '\0') {
         pthread_mutex_unlock(&g_slots_lock);
         return 0;
     }
 
     if (out_type) *out_type = found->type;
     if (out_port) *out_port = found->port;
-    if (out_host && host_len > 0) snprintf(out_host, host_len, "%s", found->host);
-    if (out_user && user_len > 0) snprintf(out_user, user_len, "%s", found->user);
-    if (out_pass && pass_len > 0) snprintf(out_pass, pass_len, "%s", found->pass);
+    if (out_host && host_len > 0) snprintf(out_host, (size_t)host_len, "%s", found->host);
+    if (out_user && user_len > 0) snprintf(out_user, (size_t)user_len, "%s", found->user);
+    if (out_pass && pass_len > 0) snprintf(out_pass, (size_t)pass_len, "%s", found->pass);
 
     pthread_mutex_unlock(&g_slots_lock);
     return 1;
+}
+
+int jvm_bridge_resolve_proxy_route(int slot, const char *tab_prefix,
+                                   int *out_type, char *out_host, int host_len, int *out_port,
+                                   char *out_user, int user_len, char *out_pass, int pass_len,
+                                   char *out_err, int err_len) {
+    if (out_type) *out_type = DECADE_PROXY_TYPE_DIRECT;
+    if (out_port) *out_port = 0;
+    if (out_host && host_len > 0) out_host[0] = '\0';
+    if (out_user && user_len > 0) out_user[0] = '\0';
+    if (out_pass && pass_len > 0) out_pass[0] = '\0';
+    if (out_err && err_len > 0) out_err[0] = '\0';
+
+    pthread_mutex_lock(&g_slots_lock);
+    if (g_proxy_config_broken) {
+        if (out_type) *out_type = DECADE_PROXY_TYPE_BLOCKED;
+        if (out_err && err_len > 0) {
+            snprintf(out_err, (size_t)err_len, "%s",
+                     g_proxy_config_error[0] ? g_proxy_config_error : "Không đọc được cấu hình proxy, chặn kết nối để không lộ IP thật");
+        }
+        pthread_mutex_unlock(&g_slots_lock);
+        return DECADE_PROXY_TYPE_BLOCKED;
+    }
+    pthread_mutex_unlock(&g_slots_lock);
+
+    if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) {
+        return 0;
+    }
+
+    if (tab_prefix && tab_prefix[0] != '\0') {
+        int tab_rc = jvm_bridge_get_tab_proxy(slot, tab_prefix, out_type, out_host, host_len, out_port, out_user, user_len, out_pass, pass_len);
+        if (tab_rc == DECADE_PROXY_TYPE_BLOCKED) {
+            if (out_type) *out_type = DECADE_PROXY_TYPE_BLOCKED;
+            if (out_err && err_len > 0) {
+                snprintf(out_err, (size_t)err_len, "%s",
+                         (out_host && out_host[0]) ? out_host : "Tab này đã gán proxy nhưng proxy không còn trong danh sách");
+            }
+            return DECADE_PROXY_TYPE_BLOCKED;
+        }
+        if (tab_rc == 1) {
+            return 1;
+        }
+    }
+
+    int slot_rc = jvm_bridge_get_slot_proxy(slot, out_type, out_host, host_len, out_port, out_user, user_len, out_pass, pass_len);
+    if (slot_rc == DECADE_PROXY_TYPE_BLOCKED) {
+        if (out_type) *out_type = DECADE_PROXY_TYPE_BLOCKED;
+        if (out_err && err_len > 0) {
+            snprintf(out_err, (size_t)err_len, "%s",
+                     (out_host && out_host[0]) ? out_host : "Ô này đã gán proxy nhưng proxy không còn trong danh sách");
+        }
+        return DECADE_PROXY_TYPE_BLOCKED;
+    }
+    if (slot_rc == 1) {
+        return 1;
+    }
+
+    if (out_type) *out_type = DECADE_PROXY_TYPE_DIRECT;
+    return 0;
 }
 
 void jvm_bridge_clear_tab_proxies(int slot) {

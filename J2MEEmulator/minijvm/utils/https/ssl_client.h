@@ -58,6 +58,8 @@ int sslc_wrap(SSLC_Entry *entry, int netfd, char *hostname);
 
 int sslc_connect(SSLC_Entry *entry, char *hostname, char *port);
 
+int sslc_connect_with_runtime(void *runtime, SSLC_Entry *entry, char *hostname, char *port);
+
 int sslc_write(SSLC_Entry *entry, char *buf, int len);
 
 int sslc_read(SSLC_Entry *entry, char *buf, int len);

@@ -56,7 +56,7 @@ typedef struct {
 /* ============================================================
  * FBO surface tracking (for forced cleanup in eglTerminate)
  * ============================================================ */
-#define M3G_MAX_SURFACES 64
+#define M3G_MAX_SURFACES 128
 static M3G_FBOSurface *g_m3g_surfaces[M3G_MAX_SURFACES];
 static int g_m3g_surface_count = 0;
 

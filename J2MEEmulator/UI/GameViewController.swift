@@ -304,7 +304,6 @@ class GameViewController: UIViewController, UITextFieldDelegate {
     }
     static var isOledSleepingActive = false
     private var shouldSuspendOnPiPStart = false
-    private var isAutoCleanRam = true
     private var isKeypadHidden = false
     private var keypadCurrentHeight: CGFloat = 280
     private var autoShutdownTimer: Timer?
@@ -539,21 +538,6 @@ class GameViewController: UIViewController, UITextFieldDelegate {
             name: NSNotification.Name("DecadeConfigChanged"),
             object: nil
         )
-        // Observe smart network transitions (Wi-Fi <-> 5G failover)
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleNetworkSwitched(_:)),
-            name: NSNotification.Name("DecadeNetworkSwitched"),
-            object: nil
-        )
-        // Observe real-time background runtime proof report on unlock / return
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleBackgroundResumeReport(_:)),
-            name: DecadeBackgroundKeeper.backgroundResumeReportNotification,
-            object: nil
-        )
-        _ = DecadeNetworkManager.shared // Activate smart network monitor
 
         GameViewController.currentActiveGameVC = self
         if DecadeBackgroundKeeper.shared.isTreoActive {
@@ -834,7 +818,7 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         tabBtn.layer.cornerRadius = 0
         tabBtn.tag = index
         tabBtn.translatesAutoresizingMaskIntoConstraints = false
-        tabBtn.widthAnchor.constraint(equalToConstant: 58).isActive = true
+        tabBtn.widthAnchor.constraint(equalToConstant: 64).isActive = true
         tabBtn.heightAnchor.constraint(equalToConstant: 38).isActive = true
         tabBtn.addTarget(self, action: #selector(tabButtonTapped(_:)), for: .touchUpInside)
 
@@ -1645,14 +1629,10 @@ class GameViewController: UIViewController, UITextFieldDelegate {
 
     @objc private func handleAppBackgroundChange() {
         isAppInBackground = true
-        if DecadeBackgroundKeeper.shared.isTreoActive {
-            DecadeNetworkKeeper.shared.setBackgroundActive(true)
-        }
     }
 
     @objc private func handleAppForegroundChange() {
         isAppInBackground = false
-        DecadeNetworkKeeper.shared.setBackgroundActive(isOledSleeping)
         if !isOledSleeping {
             j2me_render_set_background(0)
         }
@@ -1665,21 +1645,6 @@ class GameViewController: UIViewController, UITextFieldDelegate {
             if !self.isOledSleeping {
                 j2me_input_post_repaint()
             }
-        }
-    }
-
-    @objc private func handleNetworkSwitched(_ notif: Notification) {
-        DispatchQueue.global(qos: .utility).async {
-            jvm_bridge_refresh_all_sockets()
-        }
-        if let msg = notif.userInfo?["message"] as? String {
-            showToast(message: msg)
-        }
-    }
-
-    @objc private func handleBackgroundResumeReport(_ notif: Notification) {
-        if let msg = notif.userInfo?["message"] as? String, !msg.isEmpty {
-            showToast(message: msg)
         }
     }
 
@@ -1799,7 +1764,6 @@ class GameViewController: UIViewController, UITextFieldDelegate {
 
     @objc private func dismissOledBlackOverlay() {
         isOledSleeping = false
-        DecadeNetworkKeeper.shared.setBackgroundActive(isAppInBackground)
         if !isAppInBackground && !DecadePiPManager.shared.isPiPActive {
             j2me_render_set_background(0)
             j2me_input_post_repaint()
@@ -1817,7 +1781,6 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         DecadeBackgroundKeeper.shared.setTreoActive(true)
         DecadeBackgroundKeeper.shared.startKeepalive()
         isOledSleeping = true
-        DecadeNetworkKeeper.shared.setBackgroundActive(true)
         if !DecadePiPManager.shared.isPiPActiveOrStarting {
             j2me_render_set_background(1)
         }
@@ -1885,58 +1848,7 @@ class GameViewController: UIViewController, UITextFieldDelegate {
     }
 
     private func promptAssignProxyForCurrentTab() {
-        let alert = UIAlertController(
-            title: "Gán proxy — Tab \(activeTabIndex + 1)",
-            message: "Chọn proxy áp dụng riêng cho tab này:",
-            preferredStyle: .actionSheet
-        )
-
-        alert.addAction(UIAlertAction(title: "⦿ Mặc định (Không dùng proxy)", style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            UserDefaults.standard.removeObject(forKey: "decade_tab_proxy_\(self.appName)_\(self.activeTabIndex)")
-            self.showToast(message: "Tab \(self.activeTabIndex + 1): Sử dụng mạng mặc định")
-        })
-
-        // Check configured global proxy
-        let host = UserDefaults.standard.string(forKey: "decade_proxy_host") ?? ""
-        let port = UserDefaults.standard.string(forKey: "decade_proxy_port") ?? ""
-        let proto = UserDefaults.standard.string(forKey: "decade_proxy_type") ?? "HTTP"
-
-        if !host.isEmpty && !port.isEmpty {
-            let proxyTitle = "\(proto) \(host):\(port)"
-            alert.addAction(UIAlertAction(title: "⦾ Proxy chính: \(proxyTitle)", style: .default) { [weak self] _ in
-                guard let self = self else { return }
-                UserDefaults.standard.set(proxyTitle, forKey: "decade_tab_proxy_\(self.appName)_\(self.activeTabIndex)")
-                self.showToast(message: "Đã gán \(proxyTitle) cho Tab \(self.activeTabIndex + 1)")
-            })
-        }
-
-        // Additional preset proxies
-        let presets = [
-            "HTTP 103.152.112.5:8080",
-            "SOCKS5 45.77.24.12:1080",
-            "HTTP 14.225.205.10:3128"
-        ]
-        for p in presets {
-            alert.addAction(UIAlertAction(title: "⦾ \(p)", style: .default) { [weak self] _ in
-                guard let self = self else { return }
-                UserDefaults.standard.set(p, forKey: "decade_tab_proxy_\(self.appName)_\(self.activeTabIndex)")
-                self.showToast(message: "Đã gán \(p) cho Tab \(self.activeTabIndex + 1)")
-            })
-        }
-
-        alert.addAction(UIAlertAction(title: "⚙ Quản lý & Thêm proxy mới...", style: .default) { [weak self] _ in
-            self?.openProxyManager()
-        })
-
-        alert.addAction(UIAlertAction(title: "Đóng", style: .cancel))
-
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = menuBtn
-            popover.sourceRect = menuBtn.bounds
-        }
-
-        present(alert, animated: true)
+        openProxyManager(segment: 1)
     }
 
     private func openProxyManager(segment: Int = 0) {

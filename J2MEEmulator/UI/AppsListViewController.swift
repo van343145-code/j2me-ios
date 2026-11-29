@@ -359,25 +359,25 @@ class AppsListViewController: UIViewController,
         let keeper = DecadeBackgroundKeeper.shared
         let isTreo = keeper.isTreoActive
         let hasGame = (GameViewController.currentActiveGameVC != nil)
-        let netDesc = DecadeNetworkManager.shared.currentNetworkDescription()
         let ramMB = Double(jvm_bridge_get_used_ram_kb()) / 1024.0
 
         let audioState: String
         if keeper.isAudioPlaying {
-            audioState = "\(keeper.audioStatus) ✓"
+            audioState = "\(keeper.status) ✓"
         } else if isTreo && !hasGame {
             audioState = "Sẵn sàng (tự chạy khi mở game)"
+        } else if !keeper.lastAudioError.isEmpty {
+            audioState = keeper.lastAudioError
         } else {
-            audioState = keeper.audioStatus
+            audioState = keeper.status
         }
 
-        let waitDiagLine = keeper.lastWaitDiag.isEmpty ? "" : "\n• Chẩn đoán wait: \(keeper.lastWaitDiag)"
         let alert = UIAlertController(
-            title: "Treo Game 24/24 (Lõi Nền jarNO1)",
-            message: "• Tự nhớ chạy ẩn & tắt màn: \(isTreo ? "ĐANG BẬT ✓" : "ĐANG TẮT")\n• Lõi giữ nền: \(audioState) (\(keeper.audioModeDescription))\n• Lần tắt màn gần nhất: \(keeper.lastBgReport)\(waitDiagLine)\n• Mạng: \(netDesc) • RAM: \(Int(ramMB)) MB",
+            title: "Treo Game 24/24 (BackgroundAudio)",
+            message: "• Trạng thái: \(isTreo ? "ĐANG BẬT ✓" : "ĐANG TẮT")\n• Audio giữ nền: \(audioState) (background-loop.wav)\n• RAM đang dùng: \(Int(ramMB)) MB",
             preferredStyle: .actionSheet
         )
-        alert.addAction(UIAlertAction(title: isTreo ? "Tắt chế độ Treo 24/24" : "Bật chế độ Treo 24/24 (Tự nhớ vĩnh viễn)", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: isTreo ? "Tắt chế độ Treo 24/24" : "Bật chế độ Treo 24/24", style: .default) { _ in
             keeper.setTreoActive(!isTreo)
         })
         alert.addAction(UIAlertAction(title: "Dọn dẹp RAM ngay", style: .default) { _ in
@@ -459,15 +459,11 @@ class AppsListViewController: UIViewController,
     }
 
     @objc private func refreshStatus() {
-        if let postMortem = DecadeBackgroundKeeper.shared.lastKilledPostMortem {
-            headerSubtitleLabel.text = "Đang Chạy: \(runningCount) / \(apps.count) Game • \(postMortem)"
-            headerSubtitleLabel.textColor = UIColor(red: 0.98, green: 0.68, blue: 0.25, alpha: 1.0)
-        } else {
-            headerSubtitleLabel.text = "Đang Chạy: \(runningCount) / \(apps.count) Game"
-            headerSubtitleLabel.textColor = UIColor(red: 0.60, green: 0.64, blue: 0.70, alpha: 1.0)
-        }
+        headerSubtitleLabel.text = "Đang Chạy: \(runningCount) / \(apps.count) Game"
+        headerSubtitleLabel.textColor = UIColor(red: 0.60, green: 0.64, blue: 0.70, alpha: 1.0)
         updateRunningBadge()
         springboardCollectionView.reloadData()
+    }
     }
 
     static func loadInstalledApps() -> [AppInfo] {

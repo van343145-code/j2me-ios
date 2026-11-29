@@ -3774,7 +3774,13 @@ int sslc_wrap(SSLC_Entry *entry, int netfd, char *hostname) {
     return 0;
 }
 
+extern int decade_proxy_connect(void *runtime_or_jvm, mbedtls_net_context *ctx, const char *target_host, const char *target_port, int proto);
+
 int sslc_connect(SSLC_Entry *entry, char *hostname, char *port) {
+    return sslc_connect_with_runtime(NULL, entry, hostname, port);
+}
+
+int sslc_connect_with_runtime(void *runtime, SSLC_Entry *entry, char *hostname, char *port) {
 
     uint32_t flags;
     /*
@@ -3795,20 +3801,12 @@ int sslc_connect(SSLC_Entry *entry, char *hostname, char *port) {
     SSL_LOG_PRINTF(" ok (%d skipped)\n", ret);
 
     /*
-     * 1. Start the connection
+     * 1. Start the connection through NST-aligned ProxyStore / ProxyDialer (10s DNS, 12s Connect, fail-closed)
      */
     SSL_LOG_PRINTF("  . Connecting to tcp/%s:%s... ", hostname, port);
-    //fflush(stdout);
 
-    if ((ret = mbedtls_net_connect(&entry->server_fd, hostname,
-                                   port, MBEDTLS_NET_PROTO_TCP)) != 0) {
-        SSL_LOG_PRINTF(" failed\n  ! mbedtls_net_connect returned %d\n\n", ret);
-//        if( ret != 0 )
-//        {
-//            char error_buf[100];
-//            mbedtls_strerror( ret, error_buf, 100 );
-//            SSL_LOG_PRINTF("Last error was: %d - %s\n\n", ret, error_buf );
-//        }
+    if ((ret = decade_proxy_connect(runtime, &entry->server_fd, hostname, port, MBEDTLS_NET_PROTO_TCP)) != 0) {
+        SSL_LOG_PRINTF(" failed\n  ! decade_proxy_connect returned %d\n\n", ret);
         return -1;
     }
 

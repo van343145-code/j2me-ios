@@ -71,14 +71,12 @@ jobs:
           cp -R "$APP_PATH" Payload/
 
           BUNDLE_PATH=$(find Payload -maxdepth 1 -name "*.app" -type d | head -n 1)
-          cp -v J2MEEmulator/Resources/silent.wav "$BUNDLE_PATH/" || true
           cp -v J2MEEmulator/Resources/background-loop.wav "$BUNDLE_PATH/" || true
 
           # Verify core bundle files inside app
           test -f "$BUNDLE_PATH/jarNO1"
           test -f "$BUNDLE_PATH/j2me_api.jar"
           test -f "$BUNDLE_PATH/minijvm_rt.jar"
-          test -f "$BUNDLE_PATH/silent.wav"
           test -f "$BUNDLE_PATH/background-loop.wav"
 
           # Clean unsigned IPA (no _CodeSignature, no LC_CODE_SIGNATURE — 100% matching installable J2ME-Decade.ipa)
@@ -101,14 +99,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/heads/master')
         with:
-          tag_name: v1.0.19-jarNO1
-          name: "jarNO1 iOS v1.0.19 (1 Chế Độ Audio Nền Duy Nhất 1:1 Chuẩn J2ME NST)"
+          tag_name: v1.0.20-jarNO1
+          name: "jarNO1 iOS v1.0.20 (Lõi Audio NST + Mạng/Proxy Fail-Closed 10s/12s + MaxSlots 100)"
           body: |
-            ## jarNO1 iOS v1.0.19 — 1 Chế Độ Audio Nền Duy Nhất 1:1 Chuẩn J2ME NST
-            - **Chỉ giữ 1 chế độ Audio nền duy nhất (`AVAudioSession.setCategory(.playback, options: [.mixWithOthers])`)**:
-              - Gỡ bỏ hoàn toàn nút Audio Độc quyền (`NonMixable`) vốn gây lỗi `-12985 (Cannot interrupt others)` khi mở YouTube/TikTok/Facebook.
-              - Phát trực tiếp `background-loop.wav` (`22050 Hz mono, 8s, volume = 0.0, numberOfLoops = -1`), monitor `5.0s`, handoff `4.0s`, `UIBackgroundModes = [audio]` — khớp 1:1 chuẩn lõi nền `J2ME_NST_1.0.0`.
-              - Gỡ bỏ polling HTTP 18s thừa (`DecadeNetworkKeeper`) để không làm nhiễu kết nối nền.
-            - **Giữ nguyên bàn phím ảo chạm trực tiếp đa chạm + lướt 8 hướng mượt (`DecadeKeypadView`)** và gộp Setup Bàn Phím 1 màn hình.
+            ## jarNO1 iOS v1.0.20 — Đồng Bộ Lõi Audio, Mạng/Proxy & MaxSlots = 100 Theo Chuẩn J2ME NST
+            - **Chạy nền audio thuần chuẩn `BackgroundAudio`**:
+              - Gỡ bỏ `DecadeNetworkManager` (`NWPathMonitor`), `DecadeLocationKeeper`, `DecadeNetworkKeeper`, `silent.wav`, switch audio độc quyền, auto-RAM timer & Flight Recorder cũ của `jarNO1`.
+              - Chỉ dùng `AVAudioPlayer` lặp `background-loop.wav` (352,844 byte, `numberOfLoops = -1`, `volume = 0.0`), `AVAudioSession` `.playback` + `[.mixWithOthers]`, monitor timer `5.0s`, `beginBackgroundTask` & `isIdleTimerDisabled`.
+            - **Mạng & Proxy chuẩn `ProxyDialer` / `ProxyStore`**:
+              - Chuẩn timeout `DnsTimeout = 10s` (`10000ms`), `ConnectTimeout = 12s` (`12000ms`) cho TCP, HTTP, HTTPS (`sslc_connect` & `mbedtls_net_connect`) và test proxy.
+              - Gỡ bỏ các tinh chỉnh socket cũ (`SO_TC_VO`, `NET_SERVICE_TYPE_VO`, keepalive 10s).
+              - Lưu `proxy_config.json` atomic hỗ trợ SOCKS5/HTTP theo ô và theo tab, chặn xóa proxy đang gán và chặn kết nối **fail-closed** nếu cấu hình hỏng hoặc proxy gán không còn trong danh sách.
+            - **Nâng giới hạn đa tab lên `MaxSlots = 100`** (`JVM_BRIDGE_MAX_SLOTS = 100`, đồng bộ `DecadeProxyManager`, `decade_proxy_tunnel`, `m3g_egl_ios` và UI).
           files: |
             jarNO1.ipa

@@ -464,7 +464,6 @@ class AppsListViewController: UIViewController,
         updateRunningBadge()
         springboardCollectionView.reloadData()
     }
-    }
 
     static func loadInstalledApps() -> [AppInfo] {
         let gamesDir = gamesDirectory

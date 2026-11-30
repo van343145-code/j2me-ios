@@ -49,6 +49,34 @@ void decade_network_optimize_socket(int fd) {
     int nosigpipe = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, (const void *)&nosigpipe, sizeof(nosigpipe));
 #endif
+
+    // Keep 4G/5G CGNAT & Wi-Fi NAT bindings alive while screen is off or app is in background
+    int keepalive = 1;
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (const void *)&keepalive, sizeof(keepalive));
+
+#if defined(__APPLE__) || defined(__MACH__)
+    int keepidle = 10;
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE, (const void *)&keepidle, sizeof(keepidle));
+    int keepintvl = 5;
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, (const void *)&keepintvl, sizeof(keepintvl));
+    int keepcnt = 24;
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, (const void *)&keepcnt, sizeof(keepcnt));
+#if defined(TCP_NOTSENT_LOWAT)
+    int notsent_lowat = 16384;
+    setsockopt(fd, IPPROTO_TCP, TCP_NOTSENT_LOWAT, (const void *)&notsent_lowat, sizeof(notsent_lowat));
+#endif
+#if defined(SO_NET_SERVICE_TYPE) && defined(NET_SERVICE_TYPE_VO)
+    int svc_type = NET_SERVICE_TYPE_VO;
+    setsockopt(fd, SOL_SOCKET, SO_NET_SERVICE_TYPE, (const void *)&svc_type, sizeof(svc_type));
+#elif defined(SO_NET_SERVICE_TYPE) && defined(NET_SERVICE_TYPE_RD)
+    int svc_type = NET_SERVICE_TYPE_RD;
+    setsockopt(fd, SOL_SOCKET, SO_NET_SERVICE_TYPE, (const void *)&svc_type, sizeof(svc_type));
+#endif
+#if defined(SO_TRAFFIC_CLASS) && defined(SO_TC_VO)
+    int tc = SO_TC_VO;
+    setsockopt(fd, SOL_SOCKET, SO_TRAFFIC_CLASS, (const void *)&tc, sizeof(tc));
+#endif
+#endif
 }
 
 static long long now_monotonic_ms(void) {
@@ -280,10 +308,12 @@ int decade_net_connect_timeout(mbedtls_net_context *ctx, const char *host, const
         }
 
         if (errno == EINPROGRESS) {
+            long long per_addr_cap = (cur->ai_next != NULL && rem_ms > 6000) ? 6000 : rem_ms;
+            long long addr_deadline = now_monotonic_ms() + per_addr_cap;
             int wait_rc = 0;
             do {
-                rem_ms = deadline - now_monotonic_ms();
-                if (rem_ms <= 0) {
+                long long slice_ms = addr_deadline - now_monotonic_ms();
+                if (slice_ms <= 0) {
                     wait_rc = 0;
                     break;
                 }
@@ -291,7 +321,7 @@ int decade_net_connect_timeout(mbedtls_net_context *ctx, const char *host, const
                 pfd.fd = fd;
                 pfd.events = POLLOUT;
                 pfd.revents = 0;
-                wait_rc = poll(&pfd, 1, (int)rem_ms);
+                wait_rc = poll(&pfd, 1, (int)slice_ms);
             } while (wait_rc < 0 && errno == EINTR);
 
             if (wait_rc > 0) {

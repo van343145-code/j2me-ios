@@ -99,17 +99,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/heads/master')
         with:
-          tag_name: v1.0.20-jarNO1
-          name: "jarNO1 iOS v1.0.20 (Lõi Audio NST + Mạng/Proxy Fail-Closed 10s/12s + MaxSlots 100)"
+          tag_name: v1.0.21-jarNO1
+          name: "jarNO1 iOS v1.0.21 (Fix treo nền giữ mạng/login + Audio NST + Proxy Fail-Closed + MaxSlots 100)"
           body: |
-            ## jarNO1 iOS v1.0.20 — Đồng Bộ Lõi Audio, Mạng/Proxy & MaxSlots = 100 Theo Chuẩn J2ME NST
-            - **Chạy nền audio thuần chuẩn `BackgroundAudio`**:
-              - Gỡ bỏ `DecadeNetworkManager` (`NWPathMonitor`), `DecadeLocationKeeper`, `DecadeNetworkKeeper`, `silent.wav`, switch audio độc quyền, auto-RAM timer & Flight Recorder cũ của `jarNO1`.
-              - Chỉ dùng `AVAudioPlayer` lặp `background-loop.wav` (352,844 byte, `numberOfLoops = -1`, `volume = 0.0`), `AVAudioSession` `.playback` + `[.mixWithOthers]`, monitor timer `5.0s`, `beginBackgroundTask` & `isIdleTimerDisabled`.
-            - **Mạng & Proxy chuẩn `ProxyDialer` / `ProxyStore`**:
-              - Chuẩn timeout `DnsTimeout = 10s` (`10000ms`), `ConnectTimeout = 12s` (`12000ms`) cho TCP, HTTP, HTTPS (`sslc_connect` & `mbedtls_net_connect`) và test proxy.
-              - Gỡ bỏ các tinh chỉnh socket cũ (`SO_TC_VO`, `NET_SERVICE_TYPE_VO`, keepalive 10s).
-              - Lưu `proxy_config.json` atomic hỗ trợ SOCKS5/HTTP theo ô và theo tab, chặn xóa proxy đang gán và chặn kết nối **fail-closed** nếu cấu hình hỏng hoặc proxy gán không còn trong danh sách.
-            - **Nâng giới hạn đa tab lên `MaxSlots = 100`** (`JVM_BRIDGE_MAX_SLOTS = 100`, đồng bộ `DecadeProxyManager`, `decade_proxy_tunnel`, `m3g_egl_ios` và UI).
+            ## jarNO1 iOS v1.0.21 — Fix Treo Nền Mất Kết Nối Mạng / Không Login Được
+            - **Fix audio keepalive khi treo nền lâu**:
+              - Đặt `volume = 0.05` (~-61 dBFS với `background-loop.wav` 352,844 byte) để iOS `audiomxd` không coi là im lặng tuyệt đối và không suspend tiến trình khi tắt màn/ẩn lâu.
+              - Tự động phục hồi `interrupted` sau 1s–3s nếu iOS nuốt notification `.ended`, tránh kẹt treo tiến trình cho tới khi mở lại app.
+              - Tăng handoff `beginBackgroundTask` lên 15s để kịp khởi động lại audio khi chuyển nền.
+            - **Fix socket treo nền & login 4G/Wi-Fi**:
+              - Khôi phục `SO_KEEPALIVE` (`10s/5s/24`) + `NET_SERVICE_TYPE_VO` / `SO_TC_VO` + `TCP_NOTSENT_LOWAT` giúp giữ kết nối qua CGNAT 4G/5G và Wi-Fi khi tắt màn.
+              - Chia đều timeout cho từng IP trong `addr_list` để IPv6 chết không làm cạn 12s `ConnectTimeout` trước khi thử IPv4.
+            - **Giữ nguyên toàn bộ chuẩn NST v1.0.20**: `DnsTimeout = 10s`, `ConnectTimeout = 12s`, `ProxyStore` fail-closed, `MaxSlots = 100`.
           files: |
             jarNO1.ipa

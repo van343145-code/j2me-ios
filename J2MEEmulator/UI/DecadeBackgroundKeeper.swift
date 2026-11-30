@@ -28,6 +28,7 @@ final class DecadeBackgroundKeeper: NSObject, AVAudioPlayerDelegate {
 
     private var wanted = false
     private var interrupted = false
+    private var interruptedAt: Date?
     private var isInBackground = false
 
     private(set) var status: String = "stopped"
@@ -95,9 +96,19 @@ final class DecadeBackgroundKeeper: NSObject, AVAudioPlayerDelegate {
             switch type {
             case .began:
                 self.interrupted = true
+                self.interruptedAt = Date()
                 self.status = "interrupted"
+                if self.isInBackground {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        guard let self = self, self.wanted, self.isInBackground, self.player?.isPlaying != true else { return }
+                        self.interrupted = false
+                        self.interruptedAt = nil
+                        self.ensurePlaying()
+                    }
+                }
             case .ended:
                 self.interrupted = false
+                self.interruptedAt = nil
                 if self.wanted {
                     self.ensurePlaying()
                 }
@@ -186,6 +197,12 @@ final class DecadeBackgroundKeeper: NSObject, AVAudioPlayerDelegate {
             if self.monitorTimer == nil {
                 let timer = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in
                     guard let self = self, self.wanted else { return }
+                    if self.interrupted {
+                        if let at = self.interruptedAt, Date().timeIntervalSince(at) >= 3.0 {
+                            self.interrupted = false
+                            self.interruptedAt = nil
+                        }
+                    }
                     if !self.interrupted && self.player?.isPlaying != true {
                         self.ensurePlaying()
                     }
@@ -273,7 +290,7 @@ final class DecadeBackgroundKeeper: NSObject, AVAudioPlayerDelegate {
                 self.ensurePlaying()
             }
         }
-        let timer = Timer(timeInterval: 4.0, repeats: false) { [weak self] _ in
+        let timer = Timer(timeInterval: 15.0, repeats: false) { [weak self] _ in
             self?.endBackgroundTask()
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -318,7 +335,9 @@ final class DecadeBackgroundKeeper: NSObject, AVAudioPlayerDelegate {
                 let p = try AVAudioPlayer(contentsOf: url)
                 p.delegate = self
                 p.numberOfLoops = -1
-                p.volume = 0.0
+                // Non-zero gain (~-61 dBFS with background-loop.wav) stays inaudible while
+                // keeping iOS 16-26 audiomxd/mediaserverd background assertion alive.
+                p.volume = 0.05
                 player = p
             } catch {
                 let nsErr = error as NSError

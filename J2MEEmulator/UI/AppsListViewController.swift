@@ -20,6 +20,12 @@ class AppsListViewController: UIViewController,
     private let emptyStateLabel = UILabel()
     private let bottomTabBar = UIView()
     private let runningBadgeLabel = UILabel()
+    private let runningGamesView = RunningGamesView()
+    private let treo247View = Treo247View()
+    private var activeMainTab: Int = 0
+    private var navTabButtons: [UIButton] = []
+    private var navTabPills: [UIView] = []
+    private var panelRefreshTimer: Timer?
     private var lastLayoutWidth: CGFloat = 0
 
     private struct PendingImportItem {
@@ -37,7 +43,7 @@ class AppsListViewController: UIViewController,
         documentsDirectory + "/games"
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle { activeMainTab == 0 ? .lightContent : .darkContent }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
 
     override func viewDidLoad() {
@@ -47,6 +53,7 @@ class AppsListViewController: UIViewController,
 
         setupHeader()
         setupCollectionView()
+        setupSubTabPanels()
         setupBottomTabBar()
         setupEmptyState()
 
@@ -72,6 +79,8 @@ class AppsListViewController: UIViewController,
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        panelRefreshTimer?.invalidate()
+        panelRefreshTimer = nil
         NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSNotification.Name("DecadeGameRunningStateChanged"), object: nil)
     }
@@ -206,6 +215,106 @@ class AppsListViewController: UIViewController,
         ])
     }
 
+    private func setupSubTabPanels() {
+        runningGamesView.isHidden = true
+        runningGamesView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(runningGamesView)
+
+        treo247View.isHidden = true
+        treo247View.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(treo247View)
+
+        let bottomGuide = view.safeAreaLayoutGuide.bottomAnchor
+        NSLayoutConstraint.activate([
+            runningGamesView.topAnchor.constraint(equalTo: view.topAnchor),
+            runningGamesView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            runningGamesView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            runningGamesView.bottomAnchor.constraint(equalTo: bottomGuide, constant: -56),
+
+            treo247View.topAnchor.constraint(equalTo: view.topAnchor),
+            treo247View.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            treo247View.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            treo247View.bottomAnchor.constraint(equalTo: bottomGuide, constant: -56),
+        ])
+
+        runningGamesView.onOpenTab = { [weak self] idx in
+            self?.presentRunningGame(tabIndex: idx)
+        }
+        runningGamesView.onCloseTab = { [weak self] idx in
+            GameViewController.currentActiveGameVC?.closeTabPublic(at: idx)
+            self?.refreshStatus()
+        }
+        runningGamesView.onCloseAll = { [weak self] in
+            let alert = UIAlertController(
+                title: "Đóng Hết Game",
+                message: "Bạn có chắc muốn đóng tất cả các game đang chạy?",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Đóng Hết", style: .destructive) { _ in
+                GameViewController.currentActiveGameVC?.closeAllGamesPublic()
+                self?.refreshStatus()
+            })
+            self?.present(alert, animated: true)
+        }
+
+        treo247View.onOpenTab = { [weak self] idx in
+            self?.presentRunningGame(tabIndex: idx)
+        }
+        treo247View.onCloseTab = { [weak self] idx in
+            GameViewController.currentActiveGameVC?.closeTabPublic(at: idx)
+            self?.refreshStatus()
+        }
+        treo247View.onRestartTab = { [weak self] idx in
+            GameViewController.currentActiveGameVC?.restartTabPublic(at: idx)
+            self?.showToast(message: "Đang khởi động lại Tab #\(idx + 1)…")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self?.refreshStatus()
+            }
+        }
+        treo247View.onCleanRam = { [weak self] in
+            DecadeBackgroundKeeper.shared.performRamCleanup { beforeMB, afterMB in
+                self?.showToast(message: String(format: "Dọn RAM: %.0f MB → %.0f MB", beforeMB, afterMB))
+                self?.treo247View.reloadData()
+            }
+        }
+        treo247View.onMoreMenuForTab = { [weak self] idx, anchorView in
+            guard let self = self else { return }
+            let alert = UIAlertController(title: "Tab #\(idx + 1)", message: nil, preferredStyle: .actionSheet)
+            alert.addAction(UIAlertAction(title: "🖥 Mở Màn Hình", style: .default) { _ in
+                self.presentRunningGame(tabIndex: idx)
+            })
+            alert.addAction(UIAlertAction(title: "🌐 Cấu Hình Proxy", style: .default) { _ in
+                let proxyVC = DecadeProxyViewController()
+                proxyVC.initialSegmentIndex = 1
+                let nav = UINavigationController(rootViewController: proxyVC)
+                nav.modalPresentationStyle = .formSheet
+                self.present(nav, animated: true)
+            })
+            alert.addAction(UIAlertAction(title: "🧹 Dọn Dẹp RAM", style: .default) { _ in
+                DecadeBackgroundKeeper.shared.performRamCleanup { beforeMB, afterMB in
+                    self.showToast(message: String(format: "Dọn RAM: %.0f MB → %.0f MB", beforeMB, afterMB))
+                    self.treo247View.reloadData()
+                }
+            })
+            alert.addAction(UIAlertAction(title: "Đóng", style: .cancel))
+            if let pop = alert.popoverPresentationController {
+                pop.sourceView = anchorView
+                pop.sourceRect = anchorView.bounds
+            }
+            self.present(alert, animated: true)
+        }
+    }
+
+    private func presentRunningGame(tabIndex: Int) {
+        guard let runningVC = GameViewController.currentActiveGameVC, !runningVC.isShuttingDown else { return }
+        if runningVC.tabSessions.indices.contains(tabIndex) {
+            runningVC.selectAndFocusTab(at: tabIndex)
+        }
+        runningVC.modalPresentationStyle = .fullScreen
+        present(runningVC, animated: true)
+    }
+
     // ============================================================
     // MARK: - Bottom Navigation Bar (5 Tabs)
     // ============================================================
@@ -283,6 +392,13 @@ class AppsListViewController: UIViewController,
         let container = UIButton(type: .custom)
         container.addTarget(self, action: action, for: .touchUpInside)
 
+        let pill = UIView()
+        pill.layer.cornerRadius = 15
+        pill.isUserInteractionEnabled = false
+        pill.backgroundColor = .clear
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(pill)
+
         let iv = UIImageView(image: UIImage(systemName: iconName))
         iv.tintColor = color
         iv.contentMode = .scaleAspectFit
@@ -301,6 +417,11 @@ class AppsListViewController: UIViewController,
         container.addSubview(lbl)
 
         NSLayoutConstraint.activate([
+            pill.topAnchor.constraint(equalTo: container.topAnchor, constant: 1),
+            pill.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            pill.widthAnchor.constraint(equalToConstant: 48),
+            pill.heightAnchor.constraint(equalToConstant: 28),
+
             iv.topAnchor.constraint(equalTo: container.topAnchor, constant: 4),
             iv.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             iv.widthAnchor.constraint(equalToConstant: 22),
@@ -312,6 +433,8 @@ class AppsListViewController: UIViewController,
             lbl.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -2),
         ])
 
+        navTabButtons.append(container)
+        navTabPills.append(pill)
         return container
     }
 
@@ -348,60 +471,67 @@ class AppsListViewController: UIViewController,
     // MARK: - Tab Actions
     // ============================================================
 
+    private func switchMainTab(to tab: Int) {
+        activeMainTab = tab
+        let isLight = (tab == 1 || tab == 2)
+        view.backgroundColor = isLight
+            ? UIColor(red: 0.969, green: 0.973, blue: 0.980, alpha: 1.0)
+            : UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1.0)
+        bottomTabBar.backgroundColor = isLight
+            ? .white
+            : UIColor(red: 0.06, green: 0.07, blue: 0.09, alpha: 0.96)
+        bottomTabBar.layer.borderColor = isLight
+            ? UIColor(red: 0.898, green: 0.906, blue: 0.922, alpha: 1.0).cgColor
+            : UIColor(red: 0.14, green: 0.16, blue: 0.20, alpha: 1.0).cgColor
+
+        headerView.isHidden = (tab != 0)
+        springboardCollectionView.isHidden = (tab != 0)
+        emptyStateLabel.isHidden = (tab != 0) || !apps.isEmpty
+        treo247View.isHidden = (tab != 1)
+        runningGamesView.isHidden = (tab != 2)
+
+        for (i, pill) in navTabPills.enumerated() {
+            if i == tab && tab == 1 {
+                pill.backgroundColor = UIColor(red: 0.878, green: 0.949, blue: 0.996, alpha: 1.0) // #E0F2FE
+            } else if i == tab && tab == 2 {
+                pill.backgroundColor = UIColor(red: 0.929, green: 0.914, blue: 0.996, alpha: 1.0) // #EDE9FE
+            } else {
+                pill.backgroundColor = .clear
+            }
+        }
+
+        setNeedsStatusBarAppearanceUpdate()
+
+        panelRefreshTimer?.invalidate()
+        panelRefreshTimer = nil
+        if tab == 1 {
+            treo247View.reloadData()
+            panelRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                self?.treo247View.reloadData()
+            }
+        } else if tab == 2 {
+            runningGamesView.reloadData()
+            panelRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                self?.runningGamesView.reloadData()
+            }
+        }
+    }
+
     @objc private func tabKhoGameTapped() {
-        if !apps.isEmpty {
+        if activeMainTab != 0 {
+            switchMainTab(to: 0)
+        } else if !apps.isEmpty {
             springboardCollectionView.scrollToItem(at: IndexPath(item: 0, section: 0),
                                                    at: .top, animated: true)
         }
     }
 
     @objc private func tabTreo247Tapped() {
-        let keeper = DecadeBackgroundKeeper.shared
-        let isTreo = keeper.isTreoActive
-        let hasGame = (GameViewController.currentActiveGameVC != nil)
-        let ramMB = Double(jvm_bridge_get_used_ram_kb()) / 1024.0
-
-        let audioState: String
-        if keeper.isAudioPlaying {
-            audioState = "\(keeper.status) ✓"
-        } else if isTreo && !hasGame {
-            audioState = "Sẵn sàng (tự chạy khi mở game)"
-        } else if !keeper.lastAudioError.isEmpty {
-            audioState = keeper.lastAudioError
-        } else {
-            audioState = keeper.status
-        }
-
-        let alert = UIAlertController(
-            title: "Treo Game 24/24 (BackgroundAudio)",
-            message: "• Trạng thái: \(isTreo ? "ĐANG BẬT ✓" : "ĐANG TẮT")\n• Audio giữ nền: \(audioState) (background-loop.wav)\n• RAM đang dùng: \(Int(ramMB)) MB",
-            preferredStyle: .actionSheet
-        )
-        alert.addAction(UIAlertAction(title: isTreo ? "Tắt chế độ Treo 24/24" : "Bật chế độ Treo 24/24", style: .default) { _ in
-            keeper.setTreoActive(!isTreo)
-        })
-        alert.addAction(UIAlertAction(title: "Dọn dẹp RAM ngay", style: .default) { _ in
-            keeper.performRamCleanup(completion: nil)
-        })
-        alert.addAction(UIAlertAction(title: "Đóng", style: .cancel))
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = bottomTabBar
-            popover.sourceRect = bottomTabBar.bounds
-        }
-        present(alert, animated: true)
+        switchMainTab(to: 1)
     }
 
     @objc private func tabDangChayTapped() {
-        if let runningVC = GameViewController.currentActiveGameVC, !runningVC.isShuttingDown {
-            runningVC.modalPresentationStyle = .fullScreen
-            present(runningVC, animated: true)
-        } else {
-            let alert = UIAlertController(title: "Thông Báo",
-                                          message: "Hiện chưa có game nào đang chạy ngầm. Hãy bấm vào một game để bắt đầu chơi!",
-                                          preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "OK", style: .default))
-            present(alert, animated: true)
-        }
+        switchMainTab(to: 2)
     }
 
     @objc private func tabTaiKhoanTapped() {
@@ -463,6 +593,11 @@ class AppsListViewController: UIViewController,
         headerSubtitleLabel.textColor = UIColor(red: 0.60, green: 0.64, blue: 0.70, alpha: 1.0)
         updateRunningBadge()
         springboardCollectionView.reloadData()
+        if activeMainTab == 1 {
+            treo247View.reloadData()
+        } else if activeMainTab == 2 {
+            runningGamesView.reloadData()
+        }
     }
 
     static func loadInstalledApps() -> [AppInfo] {

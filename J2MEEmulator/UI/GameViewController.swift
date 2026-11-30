@@ -1017,7 +1017,45 @@ class GameViewController: UIViewController, UITextFieldDelegate {
     }
 
     var isShuttingDown: Bool { isUserInitiatedExit }
+    var isOledSleepingPublic: Bool { isOledSleeping }
     var runningGameCount: Int { isShuttingDown ? 0 : Set(tabSessions.map { $0.jarPath }).count }
+
+    func snapshotImage(for slot: Int) -> UIImage? {
+        if let cg = cachedFrame(for: slot) {
+            return UIImage(cgImage: cg)
+        }
+        return tabSessions.first(where: { $0.slotIndex == slot })?.screenshot
+    }
+
+    func selectAndFocusTab(at index: Int) {
+        selectTab(at: index)
+    }
+
+    func closeTabPublic(at index: Int) {
+        closeTab(at: index)
+    }
+
+    func closeAllGamesPublic() {
+        forceExitGame()
+    }
+
+    func restartTabPublic(at index: Int) {
+        guard !isShuttingDown, tabSessions.indices.contains(index) else { return }
+        if index == activeTabIndex {
+            restartGameSession()
+            return
+        }
+        let session = tabSessions[index]
+        let slot = session.slotIndex
+        guard restartingSlots.insert(slot).inserted else { return }
+        tabSessions[index].screenshot = nil
+        if tabWorkerSlots.contains(slot) {
+            jvm_bridge_request_stop_slot(Int32(slot))
+        } else {
+            restartingSlots.remove(slot)
+            launchTab(tabSessions[index])
+        }
+    }
 
     func hasGameTab(path: String) -> Bool {
         !isShuttingDown && tabSessions.contains { $0.jarPath == path }

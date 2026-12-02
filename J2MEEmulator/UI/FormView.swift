@@ -19,15 +19,50 @@ extension UIView {
 }
 
 // ============================================================
-// MARK: - J2METextBoxView (Authentic Decade Full-screen In-Game Text Input)
+// MARK: - J2MEPasteableTextView (Plain-text Paste & Native Edit Menu)
 // ============================================================
 
-class J2METextBoxView: UIView, UITextViewDelegate {
+private final class J2MEPasteableTextView: UITextView {
+    var onPasteRequested: (() -> Void)?
 
-    private let textView = UITextView()
-    private let placeholderLabel = UILabel()
-    private let bottomButtonBar = UIStackView()
-    private var commandButtons: [UIButton] = []
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(UIResponderStandardEditActions.paste(_:)) {
+            return isEditable && UIPasteboard.general.hasStrings
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        if let onPasteRequested {
+            onPasteRequested()
+            return
+        }
+        super.paste(sender)
+    }
+}
+
+// ============================================================
+// MARK: - J2METextBoxView (Clean White Material TextBox — J2ME Loader / NST Style)
+// ============================================================
+
+class J2METextBoxView: UIView, UITextViewDelegate, UIGestureRecognizerDelegate {
+
+    private static let accentColor = UIColor(red: 0.82, green: 0.24, blue: 0.38, alpha: 1.0) // #D13D61
+
+    private let textView = J2MEPasteableTextView()
+    private let dividerView = UIView()
+    private let bottomBar = UIView()
+    private let leftButton = UIButton(type: .system)
+    private let centerButton = UIButton(type: .system)
+    private let rightButton = UIButton(type: .system)
+    private let pasteToastLabel = UILabel()
+    private lazy var longPressGesture = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPressPaste(_:)))
+
+    private var currentConstraints: Int32 = 0
+    private var maxTextLength: Int = 0
+    private var allowsMultiline: Bool = true
+    private var extraCommands: [(label: String, id: Int32, type: Int32)] = []
+    private var pasteToastHideWork: DispatchWorkItem?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -41,125 +76,290 @@ class J2METextBoxView: UIView, UITextViewDelegate {
 
     private func setup() {
         overrideUserInterfaceStyle = .light
-        backgroundColor = UIColor(red: 0.07, green: 0.09, blue: 0.12, alpha: 0.90) // Translucent dark overlay
+        backgroundColor = .white
 
-        // Dark gaming editing canvas
-        textView.font = .systemFont(ofSize: 18)
-        textView.textColor = .white
-        textView.backgroundColor = UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 0.95)
-        textView.layer.cornerRadius = 12
-        textView.layer.borderWidth = 1
-        textView.layer.borderColor = UIColor(red: 0.22, green: 0.28, blue: 0.38, alpha: 1.0).cgColor
-        textView.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
+        // Full-screen clean white editing surface
+        textView.font = .systemFont(ofSize: 17)
+        textView.textColor = UIColor(white: 0.12, alpha: 1.0)
+        textView.tintColor = Self.accentColor
+        textView.backgroundColor = .white
+        textView.textContainerInset = UIEdgeInsets(top: 14, left: 10, bottom: 14, right: 10)
+        textView.isScrollEnabled = true
+        textView.alwaysBounceVertical = true
+        textView.isSelectable = true
         textView.delegate = self
-        textView.returnKeyType = .done
+        textView.returnKeyType = .default
+        textView.keyboardAppearance = .light
         textView.autocorrectionType = .no
         textView.autocapitalizationType = .none
+        textView.spellCheckingType = .no
+        textView.smartQuotesType = .no
+        textView.smartDashesType = .no
+        textView.smartInsertDeleteType = .no
+        textView.inputAccessoryView = nil
+        textView.onPasteRequested = { [weak self] in
+            if self?.performClipboardPaste() == true {
+                self?.showPasteFeedback()
+            }
+        }
         textView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(textView)
 
-        // Placeholder
-        placeholderLabel.text = "Chạm vào đây để nhập nội dung..."
-        placeholderLabel.font = .systemFont(ofSize: 18)
-        placeholderLabel.textColor = UIColor(white: 0.55, alpha: 1.0)
-        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(placeholderLabel)
+        // Long-press anywhere in the text area to paste from clipboard immediately
+        longPressGesture.minimumPressDuration = 0.45
+        longPressGesture.allowableMovement = 14
+        longPressGesture.delegate = self
+        textView.addGestureRecognizer(longPressGesture)
 
-        // Setup Keyboard Accessory Toolbar with the requested "nút V" (✓ Done)
-        setupKeyboardToolbar()
+        // Subtle floating paste feedback pill (hidden when idle)
+        pasteToastLabel.text = "Đã dán"
+        pasteToastLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        pasteToastLabel.textColor = .white
+        pasteToastLabel.textAlignment = .center
+        pasteToastLabel.backgroundColor = Self.accentColor.withAlphaComponent(0.92)
+        pasteToastLabel.layer.cornerRadius = 12
+        pasteToastLabel.layer.masksToBounds = true
+        pasteToastLabel.alpha = 0
+        pasteToastLabel.isUserInteractionEnabled = false
+        pasteToastLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pasteToastLabel)
 
-        // Tap on background dismisses keyboard
-        let tapGesture = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped))
-        tapGesture.cancelsTouchesInView = false
-        addGestureRecognizer(tapGesture)
+        // Thin pink/crimson horizontal divider right above CANCEL / OK
+        dividerView.backgroundColor = Self.accentColor
+        dividerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(dividerView)
 
-        // Bottom Soft Button Bar
-        bottomButtonBar.axis = .horizontal
-        bottomButtonBar.spacing = 8
-        bottomButtonBar.distribution = .fillEqually
-        bottomButtonBar.backgroundColor = UIColor(red: 0.09, green: 0.11, blue: 0.15, alpha: 0.95)
-        bottomButtonBar.layoutMargins = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
-        bottomButtonBar.isLayoutMarginsRelativeArrangement = true
-        bottomButtonBar.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(bottomButtonBar)
+        // Flat white bottom bar sitting directly above the native keyboard
+        bottomBar.backgroundColor = .white
+        bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bottomBar)
 
-        // Top border for bottom bar
-        let separator = UIView()
-        separator.backgroundColor = UIColor(red: 0.20, green: 0.25, blue: 0.34, alpha: 1.0)
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(separator)
+        configureActionButton(leftButton, alignment: .leading)
+        configureActionButton(centerButton, alignment: .center)
+        configureActionButton(rightButton, alignment: .trailing)
+
+        leftButton.addTarget(self, action: #selector(commandTapped(_:)), for: .touchUpInside)
+        centerButton.addTarget(self, action: #selector(extraMenuTapped(_:)), for: .touchUpInside)
+        rightButton.addTarget(self, action: #selector(commandTapped(_:)), for: .touchUpInside)
+
+        bottomBar.addSubview(leftButton)
+        bottomBar.addSubview(centerButton)
+        bottomBar.addSubview(rightButton)
 
         NSLayoutConstraint.activate([
-            textView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            textView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            textView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            textView.bottomAnchor.constraint(equalTo: separator.topAnchor, constant: -4),
+            textView.topAnchor.constraint(equalTo: topAnchor),
+            textView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            textView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            textView.bottomAnchor.constraint(equalTo: dividerView.topAnchor),
 
-            placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor, constant: 12),
-            placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 14),
+            pasteToastLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            pasteToastLabel.bottomAnchor.constraint(equalTo: dividerView.topAnchor, constant: -10),
+            pasteToastLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
+            pasteToastLabel.heightAnchor.constraint(equalToConstant: 24),
 
-            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: bottomButtonBar.topAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 1),
+            dividerView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            dividerView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            dividerView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
+            dividerView.heightAnchor.constraint(equalToConstant: 1.5),
 
-            bottomButtonBar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bottomButtonBar.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bottomButtonBar.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
-            bottomButtonBar.heightAnchor.constraint(equalToConstant: 48),
+            bottomBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bottomBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottomBar.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
+            bottomBar.heightAnchor.constraint(equalToConstant: 46),
+
+            leftButton.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 14),
+            leftButton.topAnchor.constraint(equalTo: bottomBar.topAnchor),
+            leftButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
+            leftButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
+
+            centerButton.centerXAnchor.constraint(equalTo: bottomBar.centerXAnchor),
+            centerButton.topAnchor.constraint(equalTo: bottomBar.topAnchor),
+            centerButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
+            centerButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 64),
+
+            rightButton.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -14),
+            rightButton.topAnchor.constraint(equalTo: bottomBar.topAnchor),
+            rightButton.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
+            rightButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
         ])
     }
 
-    /// Setup the keyboard accessory toolbar with the "V" (✓) close button
-    private func setupKeyboardToolbar() {
-        let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 44))
-        toolbar.barTintColor = UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0)
-
-        // Clear / Xóa text button on left
-        let clearBtn = UIBarButtonItem(title: "Xóa", style: .plain, target: self, action: #selector(clearText))
-        clearBtn.tintColor = UIColor(red: 0.70, green: 0.75, blue: 0.82, alpha: 1.0)
-
-        let flexSpace = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-
-        // The requested "nút V" / Done checkmark button:
-        // Displays "✓" (V) or "Xong" in prominent emerald green
-        let doneBtn = UIBarButtonItem(title: "✓ Xong", style: .done, target: self, action: #selector(dismissKeyboard))
-        doneBtn.tintColor = UIColor(red: 0.06, green: 0.72, blue: 0.45, alpha: 1.0)
-        doneBtn.setTitleTextAttributes([
-            .font: UIFont.systemFont(ofSize: 18, weight: .bold)
-        ], for: .normal)
-
-        toolbar.items = [clearBtn, flexSpace, doneBtn]
-        textView.inputAccessoryView = toolbar
+    private func configureActionButton(_ button: UIButton, alignment: UIControl.ContentHorizontalAlignment) {
+        button.setTitleColor(Self.accentColor, for: .normal)
+        button.setTitleColor(Self.accentColor.withAlphaComponent(0.45), for: .highlighted)
+        button.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        button.backgroundColor = .clear
+        button.contentHorizontalAlignment = alignment
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.isHidden = true
     }
 
-    @objc private func clearText() {
-        textView.text = ""
-        placeholderLabel.isHidden = false
-        syncTextToNative()
-    }
-
-    /// User requested: "nút V ấn vào thì nó đóng bàn phím sau khi nhập xong"
     @objc func dismissKeyboard() {
-        textView.resignFirstResponder()
+        if textView.isFirstResponder {
+            textView.resignFirstResponder()
+        }
         syncTextToNative()
     }
 
-    @objc private func backgroundTapped() {
-        textView.resignFirstResponder()
-        syncTextToNative()
+    func focusKeyboard() {
+        guard !isHidden, window != nil, textView.isEditable else { return }
+        textView.becomeFirstResponder()
     }
+
+    var isKeyboardActive: Bool {
+        return textView.isFirstResponder
+    }
+
+    // MARK: - Long-Press Paste
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === longPressGesture {
+            return textView.isEditable && UIPasteboard.general.hasStrings
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return gestureRecognizer === longPressGesture
+    }
+
+    @objc private func handleLongPressPaste(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        guard textView.isEditable else { return }
+
+        if !textView.isFirstResponder {
+            textView.becomeFirstResponder()
+        }
+
+        // Move caret to touch position if nothing is selected and text is non-empty
+        if textView.selectedRange.length == 0, !(textView.text ?? "").isEmpty {
+            let point = gesture.location(in: textView)
+            if let pos = textView.closestPosition(to: point),
+               let range = textView.textRange(from: pos, to: pos) {
+                textView.selectedTextRange = range
+            }
+        }
+
+        if performClipboardPaste() {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            cancelCompetingLongPressGestures()
+            showPasteFeedback()
+        }
+    }
+
+    private func cancelCompetingLongPressGestures() {
+        guard let recognizers = textView.gestureRecognizers else { return }
+        for g in recognizers where g !== longPressGesture && g is UILongPressGestureRecognizer && g.isEnabled {
+            g.isEnabled = false
+            g.isEnabled = true
+        }
+    }
+
+    @discardableResult
+    private func performClipboardPaste() -> Bool {
+        guard textView.isEditable else { return false }
+        guard UIPasteboard.general.hasStrings,
+              let rawClip = UIPasteboard.general.string,
+              !rawClip.isEmpty else {
+            return false
+        }
+
+        var normalized = rawClip
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        if !allowsMultiline {
+            let baseConstraint = currentConstraints & 0xFFFF
+            let isPassword = (currentConstraints & 0x10000) != 0
+            if isPassword || baseConstraint == 2 || baseConstraint == 3 || baseConstraint == 5 {
+                normalized = normalized.replacingOccurrences(of: "\n", with: "")
+            } else {
+                normalized = normalized.replacingOccurrences(of: "\n", with: " ")
+            }
+        }
+
+        let currentText = (textView.text ?? "") as NSString
+        let sel = textView.selectedRange
+        let safeLoc = max(0, min(sel.location, currentText.length))
+        let safeLen = max(0, min(sel.length, currentText.length - safeLoc))
+        let safeRange = NSRange(location: safeLoc, length: safeLen)
+
+        var insertStr = normalized as NSString
+        if maxTextLength > 0 {
+            let remaining = max(0, maxTextLength - (currentText.length - safeRange.length))
+            if remaining == 0 { return false }
+            if insertStr.length > remaining {
+                let lastSeq = insertStr.rangeOfComposedCharacterSequence(at: remaining - 1)
+                let cutLen = (lastSeq.location + lastSeq.length > remaining) ? lastSeq.location : remaining
+                insertStr = insertStr.substring(to: max(0, cutLen)) as NSString
+            }
+        }
+        guard insertStr.length > 0 else { return false }
+
+        let updated = currentText.replacingCharacters(in: safeRange, with: insertStr as String)
+        textView.text = updated
+        let newCaret = min((updated as NSString).length, safeRange.location + insertStr.length)
+        textView.selectedRange = NSRange(location: newCaret, length: 0)
+        textView.scrollRangeToVisible(textView.selectedRange)
+        syncTextToNative()
+        return true
+    }
+
+    private func showPasteFeedback() {
+        pasteToastHideWork?.cancel()
+        UIView.animate(withDuration: 0.15) {
+            self.pasteToastLabel.alpha = 1.0
+        }
+        let work = DispatchWorkItem { [weak self] in
+            UIView.animate(withDuration: 0.25) {
+                self?.pasteToastLabel.alpha = 0.0
+            }
+        }
+        pasteToastHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: work)
+    }
+
+    // MARK: - UITextViewDelegate
 
     func textViewDidChange(_ textView: UITextView) {
-        placeholderLabel.isHidden = !textView.text.isEmpty
         syncTextToNative()
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-        // If user presses return/enter on the single line, close keyboard
-        if text == "\n" {
-            dismissKeyboard()
-            return false
+        if !allowsMultiline {
+            if text == "\n" {
+                dismissKeyboard()
+                return false
+            }
+            if text.contains("\n") || text.contains("\r") {
+                let baseConstraint = currentConstraints & 0xFFFF
+                let isPassword = (currentConstraints & 0x10000) != 0
+                let sep = (isPassword || baseConstraint == 2 || baseConstraint == 3 || baseConstraint == 5) ? "" : " "
+                let cleaned = text
+                    .replacingOccurrences(of: "\r\n", with: sep)
+                    .replacingOccurrences(of: "\r", with: sep)
+                    .replacingOccurrences(of: "\n", with: sep)
+                let current = (textView.text ?? "") as NSString
+                let safeLoc = max(0, min(range.location, current.length))
+                let safeLen = max(0, min(range.length, current.length - safeLoc))
+                let updated = current.replacingCharacters(in: NSRange(location: safeLoc, length: safeLen), with: cleaned)
+                if maxTextLength > 0 && (updated as NSString).length > maxTextLength {
+                    return false
+                }
+                textView.text = updated
+                textView.selectedRange = NSRange(location: safeLoc + (cleaned as NSString).length, length: 0)
+                syncTextToNative()
+                return false
+            }
+        }
+
+        if maxTextLength > 0 && !text.isEmpty {
+            let currentLen = ((textView.text ?? "") as NSString).length
+            let newLen = currentLen - range.length + (text as NSString).length
+            if newLen > maxTextLength {
+                return false
+            }
         }
         return true
     }
@@ -171,63 +371,149 @@ class J2METextBoxView: UIView, UITextViewDelegate {
         }
     }
 
+    // MARK: - Native Data Binding
+
     func buildFromNativeData() {
-        // Load initial text
         let initial = String(cString: j2me_ui_get_textbox_text())
-        textView.text = initial
-        placeholderLabel.isHidden = !initial.isEmpty
+        let maxSize = Int(j2me_ui_get_form_item_param1(0))
         let constraints = j2me_ui_get_form_item_param2(0)
-        textView.isEditable = (constraints & 0x20000) == 0
-        textView.isSecureTextEntry = (constraints & 0x10000) != 0
+        let baseConstraint = constraints & 0xFFFF
+        let isUneditable = (constraints & 0x20000) != 0
+        let isPassword = (constraints & 0x10000) != 0
 
-        // Build command buttons (CANCEL, OK, MENU)
-        bottomButtonBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        commandButtons.removeAll()
+        currentConstraints = constraints
+        maxTextLength = max(0, maxSize)
+        allowsMultiline = !isPassword && baseConstraint == 0
 
+        let desiredKeyboard: UIKeyboardType
+        switch baseConstraint {
+        case 1: desiredKeyboard = .emailAddress
+        case 2: desiredKeyboard = .numbersAndPunctuation
+        case 3: desiredKeyboard = .phonePad
+        case 4: desiredKeyboard = .URL
+        case 5: desiredKeyboard = .decimalPad
+        default: desiredKeyboard = .default
+        }
+        let desiredReturn: UIReturnKeyType = allowsMultiline ? .default : .done
+
+        let traitsChanged = textView.isSecureTextEntry != isPassword
+            || textView.keyboardType != desiredKeyboard
+            || textView.returnKeyType != desiredReturn
+
+        if traitsChanged && textView.isFirstResponder {
+            textView.resignFirstResponder()
+        }
+
+        textView.isEditable = !isUneditable
+        textView.isSecureTextEntry = isPassword
+        textView.keyboardType = desiredKeyboard
+        textView.returnKeyType = desiredReturn
+        textView.text = initial
+        let endLen = (initial as NSString).length
+        textView.selectedRange = NSRange(location: endLen, length: 0)
+        if traitsChanged {
+            textView.reloadInputViews()
+        }
+
+        // Build bottom command buttons: CANCEL (left) ... OK (right)
+        var cmds: [(label: String, id: Int32, type: Int32)] = []
         let cmdCount = j2me_ui_get_command_count()
         for i in 0..<cmdCount {
             let cmdLabel = String(cString: j2me_ui_get_command_label(Int32(i)))
             let cmdId = j2me_ui_get_command_id(Int32(i))
-
-            let btn = UIButton(type: .system)
-            btn.setTitle(cmdLabel.uppercased(), for: .normal)
-            btn.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
-            btn.tag = Int(cmdId)
-
-            let isOk = cmdLabel.lowercased().contains("ok") || cmdLabel.lowercased().contains("chọn") || cmdLabel.lowercased().contains("select") || cmdLabel.lowercased().contains("xong")
-            let isCancel = cmdLabel.lowercased().contains("cancel") || cmdLabel.lowercased().contains("hủy") || cmdLabel.lowercased().contains("thoát") || cmdLabel.lowercased().contains("quay lại")
-
-            if isOk {
-                btn.backgroundColor = UIColor(red: 0.06, green: 0.72, blue: 0.45, alpha: 1.0) // Emerald Green
-                btn.setTitleColor(.white, for: .normal)
-            } else if isCancel {
-                btn.backgroundColor = UIColor(red: 0.22, green: 0.27, blue: 0.35, alpha: 1.0) // Slate Gray
-                btn.setTitleColor(.white, for: .normal)
-            } else {
-                btn.backgroundColor = UIColor(red: 0.18, green: 0.24, blue: 0.32, alpha: 1.0) // Dark Slate
-                btn.setTitleColor(.white, for: .normal)
-            }
-
-            btn.layer.cornerRadius = 8
-            btn.addTarget(self, action: #selector(commandTapped(_:)), for: .touchUpInside)
-
-            bottomButtonBar.addArrangedSubview(btn)
-            commandButtons.append(btn)
+            let cmdType = j2me_ui_get_command_type(Int32(i))
+            cmds.append((label: cmdLabel, id: cmdId, type: cmdType))
         }
 
-        // Auto focus textview if requested
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            guard let self, !self.isHidden, self.window != nil, self.textView.isEditable else { return }
-            self.textView.becomeFirstResponder()
+        var leftCmd: (label: String, id: Int32, type: Int32)?
+        var rightCmd: (label: String, id: Int32, type: Int32)?
+        extraCommands.removeAll()
+
+        let isCancelCmd: ((label: String, id: Int32, type: Int32)) -> Bool = { cmd in
+            let l = cmd.label.lowercased()
+            return cmd.type == 2 || cmd.type == 3 || cmd.type == 6 || cmd.type == 7
+                || l.contains("cancel") || l.contains("hủy") || l.contains("huỷ")
+                || l.contains("thoát") || l.contains("quay lại") || l.contains("back")
+        }
+        let isOkCmd: ((label: String, id: Int32, type: Int32)) -> Bool = { cmd in
+            let l = cmd.label.lowercased()
+            return cmd.type == 4 || cmd.type == 8
+                || l == "ok" || l.contains("lưu") || l.contains("save")
+                || l.contains("chọn") || l.contains("select") || l.contains("xong")
+                || l.contains("đồng ý") || l.contains("gửi") || l.contains("send")
+        }
+
+        for cmd in cmds {
+            if leftCmd == nil && isCancelCmd(cmd) {
+                leftCmd = cmd
+            } else if rightCmd == nil && isOkCmd(cmd) {
+                rightCmd = cmd
+            } else {
+                extraCommands.append(cmd)
+            }
+        }
+
+        // Fill missing primary slots from remaining commands if needed
+        if rightCmd == nil && !extraCommands.isEmpty {
+            rightCmd = extraCommands.removeFirst()
+        }
+        if leftCmd == nil && !extraCommands.isEmpty {
+            leftCmd = extraCommands.removeFirst()
+        }
+
+        if let left = leftCmd {
+            leftButton.setTitle(left.label.uppercased(), for: .normal)
+            leftButton.tag = Int(left.id)
+            leftButton.isHidden = false
+        } else {
+            leftButton.isHidden = true
+        }
+
+        if let right = rightCmd {
+            rightButton.setTitle(right.label.uppercased(), for: .normal)
+            rightButton.tag = Int(right.id)
+            rightButton.isHidden = false
+        } else {
+            rightButton.isHidden = true
+        }
+
+        if !extraCommands.isEmpty {
+            centerButton.setTitle("KHÁC ▾", for: .normal)
+            centerButton.isHidden = false
+        } else {
+            centerButton.isHidden = true
+        }
+
+        // Auto-focus keyboard smoothly
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            self?.focusKeyboard()
         }
     }
 
     @objc private func commandTapped(_ sender: UIButton) {
         dismissKeyboard()
-        syncTextToNative()
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         let cmdId = Int32(sender.tag)
         j2me_input_post_key(Int32(J2ME_UI_COMMAND_ACTION), cmdId)
+    }
+
+    @objc private func extraMenuTapped(_ sender: UIButton) {
+        syncTextToNative()
+        guard let parentVC = self.topMostPresentedViewController else { return }
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        for cmd in extraCommands {
+            sheet.addAction(UIAlertAction(title: cmd.label, style: .default) { [weak self] _ in
+                self?.dismissKeyboard()
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                j2me_input_post_key(Int32(J2ME_UI_COMMAND_ACTION), cmd.id)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = sender
+            popover.sourceRect = sender.bounds
+        }
+        parentVC.present(sheet, animated: true)
     }
 }
 

@@ -99,12 +99,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/heads/master')
         with:
-          tag_name: v1.0.22-jarNO1
-          name: "jarNO1 iOS v1.0.22 (UI Đang Chạy + Treo 24/7 CPU/RAM + Fix treo nền)"
+          tag_name: v1.0.23-jarNO1
+          name: "jarNO1 iOS v1.0.23 (Giao diện TextBox mới + Ấn giữ để dán + Xuống dòng khi setup)"
           body: |
-            ## jarNO1 iOS v1.0.22 — Giao Diện Đang Chạy & Treo 24/7 (CPU / RAM)
-            - **Tab `Đang Chạy`**: hiển thị danh sách game đang chạy dạng Lưới/Danh sách với ảnh màn hình trực tiếp, nút tắt từng game và nút **Đóng Hết X Game**.
-            - **Tab `Treo 24/7`**: hiển thị card thông tin từng Tab (`Đang Ngủ` / `Đang Chạy`, `#slot`, ảnh màn hình, thanh **CPU %**, **RAM MB**, không có phần Hết Hạn) cùng 3 nút **Mở Màn Hình**, **Tắt**, **Khởi Động Lại** và công tắc Treo 24/7 + Dọn RAM.
-            - **Giữ nguyên toàn bộ lõi v1.0.21**: Audio nền NST (`volume=0.05` + tự hồi interruption), `SO_KEEPALIVE`/`SO_TC_VO`, `DnsTimeout=10s`, `ConnectTimeout=12s`, `ProxyStore` fail-closed, `MaxSlots=100`.
+            ## jarNO1 iOS v1.0.23 — Nâng cấp giao diện TextBox, Dán khi ấn giữ & Xuống dòng khi setup
+            - **Giao diện TextBox nền trắng sạch**: viền hồng/đỏ tinh gọn phía dưới cùng nút `CANCEL` (trái) và `OK` (phải) gắn sát phía trên bàn phím iOS (`keyboardLayoutGuide`), ẩn hoàn toàn thanh chat đen đè lên TextBox.
+            - **Dán khi ấn giữ (Long-press Paste)**: ấn giữ trực tiếp trong khung TextBox để dán ngay nội dung clipboard tại vị trí con trỏ (kèm rung nhẹ + thông báo `Đã dán`), đồng thời giữ nguyên menu `Dán / Chọn / Chọn tất cả` chuẩn iOS.
+            - **Cho phép ấn xuống dòng (`↵`) khi setup**: hỗ trợ phím Return chèn `\n` cho mọi TextBox kiểu văn bản (`TextField.ANY`), giữ nguyên lọc 1 dòng cho mật khẩu/số và tự động giới hạn `maxSize`.
+            - **Giữ nguyên toàn bộ lõi v1.0.22**: Tab `Đang Chạy`, `Treo 24/7` (CPU/RAM), Audio nền NST, `SO_KEEPALIVE`/`SO_TC_VO`, `ProxyStore`, `MaxSlots=100`.
           files: |
             jarNO1.ipa

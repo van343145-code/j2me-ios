@@ -2183,6 +2183,7 @@ class GameViewController: UIViewController, UITextFieldDelegate {
     }
 
     @objc private func handleKeyboardWillShow(_ notification: Notification) {
+        guard nativeTextField.isFirstResponder, textBoxView.isHidden, formView.isHidden else { return }
         guard let userInfo = notification.userInfo,
               let kbFrame = userInfo[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let duration = userInfo[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
@@ -2195,6 +2196,7 @@ class GameViewController: UIViewController, UITextFieldDelegate {
     }
 
     @objc private func handleKeyboardWillHide(_ notification: Notification) {
+        guard !nativeChatBar.isHidden else { return }
         let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         nativeChatBarBottomConstraint?.constant = 0
         UIView.animate(withDuration: duration, animations: {
@@ -2206,6 +2208,14 @@ class GameViewController: UIViewController, UITextFieldDelegate {
 
     @objc private func nativeKeyboardTapped() {
         softKeyHaptic.impactOccurred(intensity: 0.7)
+        if !textBoxView.isHidden {
+            if textBoxView.isKeyboardActive {
+                textBoxView.dismissKeyboard()
+            } else {
+                textBoxView.focusKeyboard()
+            }
+            return
+        }
         if nativeTextField.isFirstResponder {
             nativeTextField.resignFirstResponder()
             nativeChatBar.isHidden = true
@@ -2306,6 +2316,9 @@ class GameViewController: UIViewController, UITextFieldDelegate {
 
     func showCanvasView() {
         dismissNativeAlert()
+        if !textBoxView.isHidden {
+            textBoxView.dismissKeyboard()
+        }
         let currentTabName = (activeTabIndex < tabSessions.count) ? tabSessions[activeTabIndex].appName : appName
         titleLabel.text = currentTabName
         emulatorView.isHidden = false
@@ -2322,9 +2335,12 @@ class GameViewController: UIViewController, UITextFieldDelegate {
 
     func showTextBoxView() {
         dismissNativeAlert()
+        if nativeTextField.isFirstResponder {
+            nativeTextField.resignFirstResponder()
+        }
+        nativeChatBar.isHidden = true
         let formTitle = String(cString: j2me_ui_get_form_title())
         titleLabel.text = formTitle.isEmpty ? "Tài khoản" : formTitle
-        textBoxView.buildFromNativeData()
         textBoxView.isHidden = false
         emulatorView.isHidden = false
         decadeKeypadView?.isHidden = true
@@ -2332,10 +2348,18 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         formView.isHidden = true
         listView.isHidden = true
         view.bringSubviewToFront(textBoxView)
+        textBoxView.buildFromNativeData()
     }
 
     func showFormView() {
         dismissNativeAlert()
+        if !textBoxView.isHidden {
+            textBoxView.dismissKeyboard()
+        }
+        if nativeTextField.isFirstResponder {
+            nativeTextField.resignFirstResponder()
+        }
+        nativeChatBar.isHidden = true
         let formTitle = String(cString: j2me_ui_get_form_title())
         titleLabel.text = formTitle.isEmpty ? appName : formTitle
         formView.buildFromNativeData()
@@ -2350,6 +2374,9 @@ class GameViewController: UIViewController, UITextFieldDelegate {
 
     func showListView() {
         dismissNativeAlert()
+        if !textBoxView.isHidden {
+            textBoxView.dismissKeyboard()
+        }
         let formTitle = String(cString: j2me_ui_get_form_title())
         titleLabel.text = formTitle.isEmpty ? "Menu" : formTitle
         listView.buildFromNativeData()

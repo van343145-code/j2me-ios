@@ -33,9 +33,21 @@ public class TextBox extends Screen {
         return value.substring(0, maxSize);
     }
     public int getMaxSize() { return maxSize; }
-    public int setMaxSize(int maxSize) { this.maxSize = maxSize; return maxSize; }
+    public int setMaxSize(int maxSize) {
+        if (this.maxSize != maxSize) {
+            this.maxSize = maxSize;
+            this.text = limitText(this.text);
+            requestNativeRefresh();
+        }
+        return this.maxSize;
+    }
     public int getConstraints() { return constraints; }
-    public void setConstraints(int constraints) { this.constraints = constraints; }
+    public void setConstraints(int constraints) {
+        if (this.constraints != constraints) {
+            this.constraints = constraints;
+            requestNativeRefresh();
+        }
+    }
     public int size() { return text != null ? text.length() : 0; }
 
     public void insert(String src, int position) {

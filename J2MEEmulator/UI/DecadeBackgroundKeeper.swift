@@ -272,6 +272,7 @@ final class DecadeBackgroundKeeper: NSObject, AVAudioPlayerDelegate {
             self.beginBackgroundTaskHandoff()
             if !DecadePiPManager.shared.isPiPActiveOrStarting {
                 j2me_render_set_background(1)
+                j2me_input_wake_all()
             }
             if self.isTreoActive && self.hasActiveGame && !self.isAudioPlaying {
                 self.wanted = true

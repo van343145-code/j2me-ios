@@ -960,7 +960,8 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         activeTabIndex = index
         let session = tabSessions[index]
         jvm_bridge_set_focused_slot(Int32(session.slotIndex))
-        j2me_input_post_repaint()
+        j2me_input_post_repaint_slot(Int32(session.slotIndex))
+        j2me_input_wake_all()
 
         titleLabel.text = session.appName
         appName = session.appName
@@ -1667,6 +1668,10 @@ class GameViewController: UIViewController, UITextFieldDelegate {
 
     @objc private func handleAppBackgroundChange() {
         isAppInBackground = true
+        if !DecadePiPManager.shared.isPiPActiveOrStarting {
+            j2me_render_set_background(1)
+            j2me_input_wake_all()
+        }
     }
 
     @objc private func handleAppForegroundChange() {

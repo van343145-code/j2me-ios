@@ -64,9 +64,21 @@ static ScreenState g_empty_screen;
 static atomic_int g_revisions[JVM_BRIDGE_MAX_SLOTS];
 static atomic_int g_generations[JVM_BRIDGE_MAX_SLOTS];
 static os_unfair_lock g_screen_lock = OS_UNFAIR_LOCK_INIT;
+static os_unfair_lock g_builder_lock = OS_UNFAIR_LOCK_INIT;
 static j2me_ui_callback g_ui_callback = NULL;
 
+static inline void copy_cstr(char *dst, size_t dst_size, const char *src) {
+    if (!dst || dst_size == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    strncpy(dst, src, dst_size - 1);
+    dst[dst_size - 1] = '\0';
+}
+
 static ScreenState *screen_for_slot(int slot) {
+    if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return &g_empty_screen;
     ScreenState *screen = g_screens[slot];
     return screen != NULL ? screen : &g_empty_screen;
 }
@@ -75,7 +87,8 @@ static ScreenState *focused_screen(void) {
     return screen_for_slot(jvm_bridge_get_focused_slot());
 }
 
-static ScreenState *builder_for_slot(int slot) {
+// Must be called with g_builder_lock held.
+static ScreenState *builder_for_slot_locked(int slot) {
     if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return NULL;
     if (!g_builders[slot]) g_builders[slot] = calloc(1, sizeof(ScreenState));
     return g_builders[slot];
@@ -93,10 +106,8 @@ void j2me_ui_restore_focused_screen(void) {
     }
 }
 
-static void publish_screen(int slot, ScreenState *builder, int action) {
-    ScreenState *snapshot = malloc(sizeof(ScreenState));
+static void publish_screen_snapshot(int slot, ScreenState *snapshot, int action) {
     if (!snapshot) return;
-    *snapshot = *builder;
     snapshot->action = action;
     int generation = atomic_load(&g_generations[slot]);
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -117,8 +128,11 @@ static void publish_screen(int slot, ScreenState *builder, int action) {
 void j2me_ui_reset_slot(int slot) {
     if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return;
     int generation = atomic_fetch_add(&g_generations[slot], 1) + 1;
-    free(g_builders[slot]);
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *old_builder = g_builders[slot];
     g_builders[slot] = NULL;
+    os_unfair_lock_unlock(&g_builder_lock);
+    free(old_builder);
     dispatch_async(dispatch_get_main_queue(), ^{
         if (generation != atomic_load(&g_generations[slot])) return;
         os_unfair_lock_lock(&g_screen_lock);
@@ -132,12 +146,8 @@ void j2me_ui_reset_slot(int slot) {
 
 void j2me_ui_set_textbox_text(const char *text) {
     os_unfair_lock_lock(&g_screen_lock);
-    if (text) {
-        strncpy(focused_screen()->textbox_text, text, sizeof(focused_screen()->textbox_text) - 1);
-        focused_screen()->textbox_text[sizeof(focused_screen()->textbox_text) - 1] = '\0';
-    } else {
-        focused_screen()->textbox_text[0] = '\0';
-    }
+    ScreenState *screen = focused_screen();
+    copy_cstr(screen->textbox_text, sizeof(screen->textbox_text), text);
     os_unfair_lock_unlock(&g_screen_lock);
 }
 
@@ -174,12 +184,13 @@ const char *j2me_ui_get_alert_text(void) { return focused_screen()->alert_text; 
 int j2me_ui_get_alert_timeout(void) { return focused_screen()->alert_timeout; }
 
 void j2me_ui_set_form_item_text(int index, const char *text) {
-    if (index >= 0 && index < focused_screen()->form_item_count && text) {
-        os_unfair_lock_lock(&g_screen_lock);
-        strncpy(focused_screen()->form_items[index].text, text, sizeof(focused_screen()->form_items[index].text) - 1);
-        focused_screen()->form_items[index].text[sizeof(focused_screen()->form_items[index].text) - 1] = '\0';
-        os_unfair_lock_unlock(&g_screen_lock);
+    if (index < 0 || !text) return;
+    os_unfair_lock_lock(&g_screen_lock);
+    ScreenState *screen = focused_screen();
+    if (index < screen->form_item_count) {
+        copy_cstr(screen->form_items[index].text, sizeof(screen->form_items[index].text), text);
     }
+    os_unfair_lock_unlock(&g_screen_lock);
 }
 
 // ============================================================
@@ -188,207 +199,200 @@ void j2me_ui_set_form_item_text(int index, const char *text) {
 
 static s32 n_formBegin(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (!builder) return RUNTIME_STATUS_NORMAL;
-
     JniEnv *env = runtime->jnienv;
     Instance *jtitle = env->localvar_getRefer(runtime->localvar, 0);
     s32 type = env->localvar_getInt(runtime->localvar, 1);
 
-    builder->form_item_count = 0;
-    builder->form_command_count = 0;
-    builder->list_item_count = 0;
-    builder->form_type = type;
-    builder->textbox_text[0] = '\0';
-
+    Utf8String *ustr = NULL;
     if (jtitle) {
-        Utf8String *ustr = utf8_create();
+        ustr = utf8_create();
         env->jstring_2_utf8(jtitle, ustr, runtime);
-        strncpy(builder->form_title, utf8_cstr(ustr), sizeof(builder->form_title) - 1);
-        utf8_destroy(ustr);
-    } else {
-        builder->form_title[0] = '\0';
     }
+
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder) {
+        builder->form_item_count = 0;
+        builder->form_command_count = 0;
+        builder->list_item_count = 0;
+        builder->form_type = type;
+        builder->textbox_text[0] = '\0';
+        copy_cstr(builder->form_title, sizeof(builder->form_title), ustr ? utf8_cstr(ustr) : NULL);
+    }
+    os_unfair_lock_unlock(&g_builder_lock);
+    if (ustr) utf8_destroy(ustr);
     return RUNTIME_STATUS_NORMAL;
 }
 
 static s32 n_formAddStringItem(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (!builder) return RUNTIME_STATUS_NORMAL;
-
     JniEnv *env = runtime->jnienv;
     Instance *jlabel = env->localvar_getRefer(runtime->localvar, 0);
     Instance *jtext = env->localvar_getRefer(runtime->localvar, 1);
     s32 appearance = env->localvar_getInt(runtime->localvar, 2);
 
-    if (builder->form_item_count >= MAX_FORM_ITEMS) return RUNTIME_STATUS_NORMAL;
-    FormItem *item = &builder->form_items[builder->form_item_count++];
-    item->type = 0; // string
-    item->intParam1 = appearance;
-    item->label[0] = '\0';
-    item->text[0] = '\0';
+    Utf8String *ulabel = NULL, *utext = NULL;
+    if (jlabel) { ulabel = utf8_create(); env->jstring_2_utf8(jlabel, ulabel, runtime); }
+    if (jtext) { utext = utf8_create(); env->jstring_2_utf8(jtext, utext, runtime); }
 
-    if (jlabel) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jlabel, u, runtime);
-        strncpy(item->label, utf8_cstr(u), sizeof(item->label) - 1);
-        utf8_destroy(u);
-    }
-    if (jtext) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jtext, u, runtime);
-        strncpy(item->text, utf8_cstr(u), sizeof(item->text) - 1);
-        if (builder->form_type == 3) { // TextBox: seed builder->textbox_text
-            strncpy(builder->textbox_text, utf8_cstr(u), sizeof(builder->textbox_text) - 1);
-            builder->textbox_text[sizeof(builder->textbox_text) - 1] = '\0';
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder && builder->form_item_count < MAX_FORM_ITEMS) {
+        FormItem *item = &builder->form_items[builder->form_item_count++];
+        item->type = 0; // string
+        item->intParam1 = appearance;
+        copy_cstr(item->label, sizeof(item->label), ulabel ? utf8_cstr(ulabel) : NULL);
+        copy_cstr(item->text, sizeof(item->text), utext ? utf8_cstr(utext) : NULL);
+        if (utext && builder->form_type == 3) { // TextBox: seed builder->textbox_text
+            copy_cstr(builder->textbox_text, sizeof(builder->textbox_text), utf8_cstr(utext));
         }
-        utf8_destroy(u);
     }
+    os_unfair_lock_unlock(&g_builder_lock);
+    if (ulabel) utf8_destroy(ulabel);
+    if (utext) utf8_destroy(utext);
     return RUNTIME_STATUS_NORMAL;
 }
 
 static s32 n_formAddChoiceGroup(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (!builder) return RUNTIME_STATUS_NORMAL;
-
     JniEnv *env = runtime->jnienv;
     Instance *jlabel = env->localvar_getRefer(runtime->localvar, 0);
     Instance *jtext = env->localvar_getRefer(runtime->localvar, 1);
     s32 choiceType = env->localvar_getInt(runtime->localvar, 2);
 
-    if (builder->form_item_count >= MAX_FORM_ITEMS) return RUNTIME_STATUS_NORMAL;
-    FormItem *item = &builder->form_items[builder->form_item_count++];
-    item->type = 2; // 2 = ChoiceGroup
-    item->intParam1 = choiceType;
-    item->intParam2 = choiceType;
-    item->label[0] = '\0';
-    item->text[0] = '\0';
+    Utf8String *ulabel = NULL, *utext = NULL;
+    if (jlabel) { ulabel = utf8_create(); env->jstring_2_utf8(jlabel, ulabel, runtime); }
+    if (jtext) { utext = utf8_create(); env->jstring_2_utf8(jtext, utext, runtime); }
 
-    if (jlabel) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jlabel, u, runtime);
-        strncpy(item->label, utf8_cstr(u), sizeof(item->label) - 1);
-        utf8_destroy(u);
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder && builder->form_item_count < MAX_FORM_ITEMS) {
+        FormItem *item = &builder->form_items[builder->form_item_count++];
+        item->type = 2; // 2 = ChoiceGroup
+        item->intParam1 = choiceType;
+        item->intParam2 = choiceType;
+        copy_cstr(item->label, sizeof(item->label), ulabel ? utf8_cstr(ulabel) : NULL);
+        copy_cstr(item->text, sizeof(item->text), utext ? utf8_cstr(utext) : NULL);
     }
-    if (jtext) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jtext, u, runtime);
-        strncpy(item->text, utf8_cstr(u), sizeof(item->text) - 1);
-        utf8_destroy(u);
-    }
+    os_unfair_lock_unlock(&g_builder_lock);
+    if (ulabel) utf8_destroy(ulabel);
+    if (utext) utf8_destroy(utext);
     return RUNTIME_STATUS_NORMAL;
 }
 
 static s32 n_formAddTextField(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (!builder) return RUNTIME_STATUS_NORMAL;
-
     JniEnv *env = runtime->jnienv;
     Instance *jlabel = env->localvar_getRefer(runtime->localvar, 0);
     Instance *jtext = env->localvar_getRefer(runtime->localvar, 1);
     s32 maxSize = env->localvar_getInt(runtime->localvar, 2);
     s32 constraints = env->localvar_getInt(runtime->localvar, 3);
 
-    if (builder->form_item_count >= MAX_FORM_ITEMS) return RUNTIME_STATUS_NORMAL;
-    FormItem *item = &builder->form_items[builder->form_item_count++];
-    item->intParam1 = maxSize;
-    item->intParam2 = constraints;
-    item->label[0] = '\0';
-    item->text[0] = '\0';
+    Utf8String *ulabel = NULL, *utext = NULL;
+    if (jlabel) { ulabel = utf8_create(); env->jstring_2_utf8(jlabel, ulabel, runtime); }
+    if (jtext) { utext = utf8_create(); env->jstring_2_utf8(jtext, utext, runtime); }
 
-    if (jlabel) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jlabel, u, runtime);
-        strncpy(item->label, utf8_cstr(u), sizeof(item->label) - 1);
-        utf8_destroy(u);
-    }
-    if (jtext) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jtext, u, runtime);
-        strncpy(item->text, utf8_cstr(u), sizeof(item->text) - 1);
-        if (builder->form_type == 3) { // TextBox: seed builder->textbox_text
-            strncpy(builder->textbox_text, utf8_cstr(u), sizeof(builder->textbox_text) - 1);
-            builder->textbox_text[sizeof(builder->textbox_text) - 1] = '\0';
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder && builder->form_item_count < MAX_FORM_ITEMS) {
+        FormItem *item = &builder->form_items[builder->form_item_count++];
+        item->intParam1 = maxSize;
+        item->intParam2 = constraints;
+        item->type = 1; // ChoiceGroup uses its own native method.
+        copy_cstr(item->label, sizeof(item->label), ulabel ? utf8_cstr(ulabel) : NULL);
+        copy_cstr(item->text, sizeof(item->text), utext ? utf8_cstr(utext) : NULL);
+        if (utext && builder->form_type == 3) { // TextBox: seed builder->textbox_text
+            copy_cstr(builder->textbox_text, sizeof(builder->textbox_text), utf8_cstr(utext));
         }
-        utf8_destroy(u);
     }
-
-    item->type = 1; // ChoiceGroup uses its own native method.
-
+    os_unfair_lock_unlock(&g_builder_lock);
+    if (ulabel) utf8_destroy(ulabel);
+    if (utext) utf8_destroy(utext);
     return RUNTIME_STATUS_NORMAL;
 }
 
 static s32 n_formAddCommand(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (!builder) return RUNTIME_STATUS_NORMAL;
-
     JniEnv *env = runtime->jnienv;
     Instance *jlabel = env->localvar_getRefer(runtime->localvar, 0);
     s32 cmdType = env->localvar_getInt(runtime->localvar, 1);
     s32 priority = env->localvar_getInt(runtime->localvar, 2);
     s32 cmdId = env->localvar_getInt(runtime->localvar, 3);
 
-    if (builder->form_command_count >= MAX_COMMANDS) return RUNTIME_STATUS_NORMAL;
-    FormCommand *cmd = &builder->form_commands[builder->form_command_count++];
-    cmd->type = cmdType;
-    cmd->priority = priority;
-    cmd->id = cmdId;
-    cmd->label[0] = '\0';
+    Utf8String *ulabel = NULL;
+    if (jlabel) { ulabel = utf8_create(); env->jstring_2_utf8(jlabel, ulabel, runtime); }
 
-    if (jlabel) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jlabel, u, runtime);
-        strncpy(cmd->label, utf8_cstr(u), sizeof(cmd->label) - 1);
-        utf8_destroy(u);
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder && builder->form_command_count < MAX_COMMANDS) {
+        FormCommand *cmd = &builder->form_commands[builder->form_command_count++];
+        cmd->type = cmdType;
+        cmd->priority = priority;
+        cmd->id = cmdId;
+        copy_cstr(cmd->label, sizeof(cmd->label), ulabel ? utf8_cstr(ulabel) : NULL);
     }
+    os_unfair_lock_unlock(&g_builder_lock);
+    if (ulabel) utf8_destroy(ulabel);
     return RUNTIME_STATUS_NORMAL;
 }
 
 static s32 n_formShow(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (!builder) return RUNTIME_STATUS_NORMAL;
-    int action;
-    switch (builder->form_type) {
-        case 1: action = J2ME_UI_ACTION_SHOW_LIST; break;
-        case 2: action = J2ME_UI_ACTION_SHOW_ALERT; break;
-        case 3: action = J2ME_UI_ACTION_SHOW_TEXTBOX; break;
-        default: action = J2ME_UI_ACTION_SHOW_FORM; break;
+    ScreenState *snapshot = NULL;
+    int action = J2ME_UI_ACTION_SHOW_FORM;
+
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder) {
+        switch (builder->form_type) {
+            case 1: action = J2ME_UI_ACTION_SHOW_LIST; break;
+            case 2: action = J2ME_UI_ACTION_SHOW_ALERT; break;
+            case 3: action = J2ME_UI_ACTION_SHOW_TEXTBOX; break;
+            default: action = J2ME_UI_ACTION_SHOW_FORM; break;
+        }
+        snapshot = malloc(sizeof(ScreenState));
+        if (snapshot) *snapshot = *builder;
     }
-    publish_screen(slot, builder, action);
+    os_unfair_lock_unlock(&g_builder_lock);
+
+    if (snapshot) publish_screen_snapshot(slot, snapshot, action);
     return RUNTIME_STATUS_NORMAL;
 }
 
 static s32 n_showCanvas(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (builder) publish_screen(slot, builder, J2ME_UI_ACTION_SHOW_CANVAS);
+    ScreenState *snapshot = NULL;
+
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder) {
+        snapshot = malloc(sizeof(ScreenState));
+        if (snapshot) *snapshot = *builder;
+    }
+    os_unfair_lock_unlock(&g_builder_lock);
+
+    if (snapshot) publish_screen_snapshot(slot, snapshot, J2ME_UI_ACTION_SHOW_CANVAS);
     return RUNTIME_STATUS_NORMAL;
 }
 
 static s32 n_listAddItem(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (!builder) return RUNTIME_STATUS_NORMAL;
-
     JniEnv *env = runtime->jnienv;
     Instance *jtext = env->localvar_getRefer(runtime->localvar, 0);
     s32 isRunning = env->localvar_getInt(runtime->localvar, 1);
 
-    if (builder->list_item_count >= MAX_FORM_ITEMS) return RUNTIME_STATUS_NORMAL;
-    builder->list_items[builder->list_item_count][0] = '\0';
-    if (jtext) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jtext, u, runtime);
-        strncpy(builder->list_items[builder->list_item_count], utf8_cstr(u), 255);
-        utf8_destroy(u);
+    Utf8String *utext = NULL;
+    if (jtext) { utext = utf8_create(); env->jstring_2_utf8(jtext, utext, runtime); }
+
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder && builder->list_item_count < MAX_FORM_ITEMS) {
+        int idx = builder->list_item_count++;
+        copy_cstr(builder->list_items[idx], sizeof(builder->list_items[idx]), utext ? utf8_cstr(utext) : NULL);
+        builder->list_items_running[idx] = (isRunning != 0) ? 1 : 0;
     }
-    builder->list_items_running[builder->list_item_count] = (isRunning != 0) ? 1 : 0;
-    builder->list_item_count++;
+    os_unfair_lock_unlock(&g_builder_lock);
+    if (utext) utf8_destroy(utext);
     return RUNTIME_STATUS_NORMAL;
 }
 
@@ -399,30 +403,33 @@ int j2me_ui_is_list_item_running(int index) {
 
 static s32 n_setListType(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (!builder) return RUNTIME_STATUS_NORMAL;
-
     JniEnv *env = runtime->jnienv;
-    builder->list_type = env->localvar_getInt(runtime->localvar, 0);
+    s32 listType = env->localvar_getInt(runtime->localvar, 0);
+
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder) builder->list_type = listType;
+    os_unfair_lock_unlock(&g_builder_lock);
     return RUNTIME_STATUS_NORMAL;
 }
 
 static s32 n_setAlertText(Runtime *runtime, JClass *clazz) {
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    ScreenState *builder = builder_for_slot(slot);
-    if (!builder) return RUNTIME_STATUS_NORMAL;
-
     JniEnv *env = runtime->jnienv;
     Instance *jtext = env->localvar_getRefer(runtime->localvar, 0);
     s32 timeout = env->localvar_getInt(runtime->localvar, 1);
-    builder->alert_timeout = timeout;
-    builder->alert_text[0] = '\0';
-    if (jtext) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jtext, u, runtime);
-        strncpy(builder->alert_text, utf8_cstr(u), sizeof(builder->alert_text) - 1);
-        utf8_destroy(u);
+
+    Utf8String *utext = NULL;
+    if (jtext) { utext = utf8_create(); env->jstring_2_utf8(jtext, utext, runtime); }
+
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder) {
+        builder->alert_timeout = timeout;
+        copy_cstr(builder->alert_text, sizeof(builder->alert_text), utext ? utf8_cstr(utext) : NULL);
     }
+    os_unfair_lock_unlock(&g_builder_lock);
+    if (utext) utf8_destroy(utext);
     return RUNTIME_STATUS_NORMAL;
 }
 
@@ -436,15 +443,18 @@ static s32 n_platformRequest(Runtime *runtime, JClass *clazz) {
     Utf8String *u = utf8_create();
     env->jstring_2_utf8(jurl, u, runtime);
     const char *urlStr = utf8_cstr(u);
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:urlStr]];
-        if (url) {
-            [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-        }
-    });
-
+    // Copy to NSString BEFORE utf8_destroy(u) to prevent Use-After-Free in dispatch_async block!
+    NSString *nsUrl = urlStr ? [NSString stringWithUTF8String:urlStr] : nil;
     utf8_destroy(u);
+
+    if (nsUrl.length > 0) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSURL *url = [NSURL URLWithString:nsUrl];
+            if (url) {
+                [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+            }
+        });
+    }
     return RUNTIME_STATUS_NORMAL;
 }
 
@@ -461,19 +471,20 @@ static s32 n_getTextBoxText(Runtime *runtime, JClass *clazz) {
 }
 
 static s32 n_setTextBoxText(Runtime *runtime, JClass *clazz) {
-    ScreenState *builder = builder_for_slot(jvm_bridge_find_jvm_slot(runtime->jvm));
-    if (!builder) return RUNTIME_STATUS_NORMAL;
+    int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
     JniEnv *env = runtime->jnienv;
     Instance *jtext = env->localvar_getRefer(runtime->localvar, 0);
-    if (jtext) {
-        Utf8String *u = utf8_create();
-        env->jstring_2_utf8(jtext, u, runtime);
-        strncpy(builder->textbox_text, utf8_cstr(u), sizeof(builder->textbox_text) - 1);
-        builder->textbox_text[sizeof(builder->textbox_text) - 1] = '\0';
-        utf8_destroy(u);
-    } else {
-        builder->textbox_text[0] = '\0';
+
+    Utf8String *utext = NULL;
+    if (jtext) { utext = utf8_create(); env->jstring_2_utf8(jtext, utext, runtime); }
+
+    os_unfair_lock_lock(&g_builder_lock);
+    ScreenState *builder = builder_for_slot_locked(slot);
+    if (builder) {
+        copy_cstr(builder->textbox_text, sizeof(builder->textbox_text), utext ? utf8_cstr(utext) : NULL);
     }
+    os_unfair_lock_unlock(&g_builder_lock);
+    if (utext) utf8_destroy(utext);
     return RUNTIME_STATUS_NORMAL;
 }
 

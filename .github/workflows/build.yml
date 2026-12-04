@@ -99,13 +99,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/heads/master')
         with:
-          tag_name: v1.0.23-jarNO1
-          name: "jarNO1 iOS v1.0.23 (Giao diện TextBox mới + Ấn giữ để dán + Xuống dòng khi setup)"
+          tag_name: v1.0.24-jarNO1
+          name: "jarNO1 iOS v1.0.24 (Vá triệt để lỗi đơ đa tab, mất render, ARM64 MiniJVM & chống iOS kill ẩn nền)"
           body: |
-            ## jarNO1 iOS v1.0.23 — Nâng cấp giao diện TextBox, Dán khi ấn giữ & Xuống dòng khi setup
-            - **Giao diện TextBox nền trắng sạch**: viền hồng/đỏ tinh gọn phía dưới cùng nút `CANCEL` (trái) và `OK` (phải) gắn sát phía trên bàn phím iOS (`keyboardLayoutGuide`), ẩn hoàn toàn thanh chat đen đè lên TextBox.
-            - **Dán khi ấn giữ (Long-press Paste)**: ấn giữ trực tiếp trong khung TextBox để dán ngay nội dung clipboard tại vị trí con trỏ (kèm rung nhẹ + thông báo `Đã dán`), đồng thời giữ nguyên menu `Dán / Chọn / Chọn tất cả` chuẩn iOS.
-            - **Cho phép ấn xuống dòng (`↵`) khi setup**: hỗ trợ phím Return chèn `\n` cho mọi TextBox kiểu văn bản (`TextField.ANY`), giữ nguyên lọc 1 dòng cho mật khẩu/số và tự động giới hạn `maxSize`.
-            - **Giữ nguyên toàn bộ lõi v1.0.22**: Tab `Đang Chạy`, `Treo 24/7` (CPU/RAM), Audio nền NST, `SO_KEEPALIVE`/`SO_TC_VO`, `ProxyStore`, `MaxSlots=100`.
+            ## jarNO1 iOS v1.0.24 — Vá triệt để lỗi đơ đa tab, mất render & chống iOS kill khi ẩn nền
+            - **Vá `System.identityHashCode(Object)` (`jni_std.c`)**: sửa lỗi dùng `push_ref` thay vì `push_int` gây trả rác stack trên ARM64, chấm dứt triệt để lỗi vòng lặp vô hạn trong `VTLabelCache` làm đơ tab, ngừng render và treo khóa `paintLock`/`VTRenderSync`.
+            - **Vá race đa luồng MiniJVM trên ARM64 (`interpreter.c`, `jvm.h`, `class.c`, `jvm_util.c`, `jni_io.c`)**: ghi offset trước + atomic acquire/release cho `getfield`/`putfield`/`getstatic`/`putstatic`/`invoke*`, bỏ patch 3-byte không khóa `_optimize_empty_method_call`, khóa an toàn cache `virtual_methods` kèm monomorphic inline cache lock-free, bổ sung GC safepoint cho `ifnull`/`ifnonnull`/`tableswitch`/`lookupswitch`/`jsr`, sửa `jthread_wakeup`/`jthread_interrupt`/`thread_stop_all` tránh hỏng `owner_thread` và AB-BA deadlock.
+            - **Bộ điều tiết CPU ẩn nền ngay tầng Interpreter (`_interpreter_bg_pace` + `jthread_sleep`)**: chặn vòng lặp Java thuần và `Thread.sleep(0)` đốt CPU khi ẩn nền, giữ CPU luôn dưới ngưỡng `EXC_CPU_USAGE` (80%/60s) của iOS khi treo nhiều tab 24/7.
+            - **Gỡ deadlock `Display.runEventLoop` <-> `Canvas.paintLock` & sửa mất dirty clip (`Canvas.java`, `Display.java`)**: giải phóng `CGContext` ẩn bất đồng bộ qua `ReleaseContextEvent`, bảo toàn dirty clip và gọi đúng `flushTrailingRepaintIfNeeded()` khi hiện lại tab.
+            - **Tối ưu & vá NativeBridge đa tab (`j2me_render.m`, `j2me_input.c`, `j2me_ui.m`, `jvm_bridge.c`, Swift UI)**: tách ring-buffer input riêng từng slot, dọn tài nguyên native theo từng tab khi đóng (`j2me_render_cleanup_slot`), giãn grace-period 250ms cho `process_dead_shells`, vá UAF `n_platformRequest`, khóa `g_builder_lock` và đồng bộ trạng thái nền khi khóa màn hình.
           files: |
             jarNO1.ipa

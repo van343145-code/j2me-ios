@@ -340,18 +340,14 @@ void thread_stop_all(MiniJVM *jvm) {
     s32 i;
     for (i = 0; i < jvm->thread_list->length; i++) {
         Runtime *r = arraylist_get_value_unsafe(jvm->thread_list, i);
+        if (!r || !r->thrd_info) continue;
 
-        //jthread_suspend(r);
         r->thrd_info->no_pause = 1;
-        r->thrd_info->is_stop = 1;//stop thread that's sleeping state
-        r->thrd_info->is_interrupt = 1;//also interrupt to break out of wait/sleep
-        MemoryBlock *tl = r->thrd_info->curThreadLock;
-        if (tl) {
-            jthread_lock(tl, r);
-            jthread_notify(tl, r); //wake up thread that's waiting state
-            jthread_unlock(tl, r);
-        }
-
+        jvm_store_release_u8(&r->thrd_info->is_stop, 1);//stop thread that's sleeping state
+        jvm_store_release_u8(&r->thrd_info->is_interrupt, 1);//also interrupt to break out of wait/sleep
+        // Safe non-blocking broadcast: never call jthread_lock(tl, r) while holding thread_list->spinlock
+        // (avoids AB-BA deadlock and cross-thread owner_thread corruption).
+        jthread_wakeup(r);
     }
     spin_unlock(&jvm->thread_list->spinlock);
 }
@@ -891,6 +887,10 @@ void jthreadlock_destroy(MemoryBlock *mb) {
     }
 }
 
+extern int j2me_render_is_background(void);
+extern int jvm_bridge_get_active_slot_count(void);
+extern void jvm_bridge_record_wait_diag(const char *caller_cls, const char *caller_method, long long waitms, int wret, int save_count, int reason_code);
+
 s32 jthread_lock(MemoryBlock *mb, Runtime *runtime) { //可能会重入，同一个线程多次锁同一对象
     if (mb == NULL)return -1;
     if (!mb->thread_lock) {
@@ -1001,10 +1001,10 @@ s32 jthread_notifyAll(MemoryBlock *mb, Runtime *runtime) {
 }
 
 s32 jthread_interrupt(Runtime *rt_thread) {
-    if (rt_thread) {
-        rt_thread->thrd_info->is_interrupt = 1;
+    if (rt_thread && rt_thread->thrd_info) {
+        jvm_store_release_u8(&rt_thread->thrd_info->is_interrupt, 1);
 
-        if (rt_thread->thrd_info->thread_status == THREAD_STATUS_WAIT) {
+        if (jvm_load_acquire_u8(&rt_thread->thrd_info->thread_status) == THREAD_STATUS_WAIT) {
             jthread_wakeup(rt_thread);
         }
         return 0;
@@ -1040,8 +1040,12 @@ s32 jthread_resume(Runtime *runtime) {
     return 0;
 }
 
-extern int j2me_render_is_background(void);
-extern void jvm_bridge_record_wait_diag(const char *caller_cls, const char *caller_method, long long waitms, int wret, int save_count, int reason_code);
+static inline s64 _bg_min_sleep_ms(void) {
+    int slots = jvm_bridge_get_active_slot_count();
+    if (slots >= 9) return 50;
+    if (slots >= 4) return 35;
+    return 25;
+}
 
 static void _record_wait_diag_helper(Runtime *runtime, s64 waitms, int wret, s32 saveCount, int reason_code) {
     Runtime *caller = (runtime && runtime->parent) ? runtime->parent : runtime;
@@ -1056,9 +1060,11 @@ s32 jthread_waitTime(MemoryBlock *mb, Runtime *runtime, s64 waitms) {
         jthreadlock_create(runtime, mb);
     }
     jthread_block_enter(runtime);
-    runtime->thrd_info->curThreadLock = mb;
+    runtime->thrd_info->bg_pace_last_ms = 0;
+    runtime->thrd_info->bg_burst_start_ms = 0;
+    jvm_store_release_ptr(&runtime->thrd_info->curThreadLock, mb);
     u8 thread_status = runtime->thrd_info->thread_status;
-    runtime->thrd_info->thread_status = THREAD_STATUS_WAIT;
+    jvm_store_release_u8(&runtime->thrd_info->thread_status, THREAD_STATUS_WAIT);
 
     void *current_thread = (void *) (intptr_t) (runtime->thrd_info);
     void *saveThread = mb->thread_lock->owner_thread;
@@ -1071,10 +1077,18 @@ s32 jthread_waitTime(MemoryBlock *mb, Runtime *runtime, s64 waitms) {
         int in_bg = j2me_render_is_background();
         s64 max_cap = in_bg ? 1000 : 250;
         s64 sleep_ms = waitms > 0 ? (waitms < max_cap ? waitms : max_cap) : (in_bg ? 250 : 10);
-        if (sleep_ms < 25 && in_bg) sleep_ms = 25;
+        if (in_bg && sleep_ms < _bg_min_sleep_ms()) sleep_ms = _bg_min_sleep_ms();
         threadSleep(sleep_ms);
-        runtime->thrd_info->thread_status = thread_status;
-        runtime->thrd_info->curThreadLock = NULL;
+        jvm_store_release_u8(&runtime->thrd_info->thread_status, thread_status);
+        jvm_store_release_ptr(&runtime->thrd_info->curThreadLock, (MemoryBlock *) NULL);
+        jthread_block_exit(runtime);
+        return check_throw_interruptexception(runtime);
+    }
+
+    // If already interrupted or stopped before entering wait, skip cnd_wait so wakeup is never missed.
+    if (jvm_load_acquire_u8(&runtime->thrd_info->is_interrupt) || jvm_load_acquire_u8(&runtime->thrd_info->is_stop)) {
+        jvm_store_release_u8(&runtime->thrd_info->thread_status, thread_status);
+        jvm_store_release_ptr(&runtime->thrd_info->curThreadLock, (MemoryBlock *) NULL);
         jthread_block_exit(runtime);
         return check_throw_interruptexception(runtime);
     }
@@ -1093,10 +1107,10 @@ s32 jthread_waitTime(MemoryBlock *mb, Runtime *runtime, s64 waitms) {
         s64 eff_ms = waitms;
         if (eff_ms < 0) {
             _record_wait_diag_helper(runtime, waitms, 0, saveCount, 2);
-            eff_ms = j2me_render_is_background() ? 25 : 1;
+            eff_ms = j2me_render_is_background() ? _bg_min_sleep_ms() : 1;
         }
-        if (eff_ms < 25 && j2me_render_is_background()) {
-            eff_ms = 25;
+        if (j2me_render_is_background() && eff_ms < _bg_min_sleep_ms()) {
+            eff_ms = _bg_min_sleep_ms();
         }
         if (eff_ms > 2147483000LL) {
             eff_ms = 2147483000LL;
@@ -1154,8 +1168,8 @@ s32 jthread_waitTime(MemoryBlock *mb, Runtime *runtime, s64 waitms) {
         }
     }
     //jvm_printf("!!!!!wake: %llx   \n", (s64) (intptr_t) (&mb->thread_lock->thread_cond));
-    runtime->thrd_info->thread_status = thread_status;
-    runtime->thrd_info->curThreadLock = NULL;
+    jvm_store_release_u8(&runtime->thrd_info->thread_status, thread_status);
+    jvm_store_release_ptr(&runtime->thrd_info->curThreadLock, (MemoryBlock *) NULL);
 
     //wait结束时，获得锁后恢复锁的拥有者和计数
     if (saveCount > 1) {
@@ -1169,41 +1183,57 @@ s32 jthread_waitTime(MemoryBlock *mb, Runtime *runtime, s64 waitms) {
     return check_throw_interruptexception(runtime);
 }
 
-//if the thread is waiting , wake it up
+//if the thread is waiting , wake it up (safe to call from ANY thread without mutating target's Runtime/owner_thread)
 s32 jthread_wakeup(Runtime *runtime) {
-    MemoryBlock *tl = runtime->thrd_info->curThreadLock;
-    jthread_lock(tl, runtime);
-    jthread_notify(tl, runtime);
-    jthread_unlock(tl, runtime);
+    if (!runtime || !runtime->thrd_info) return 0;
+    MemoryBlock *tl = jvm_load_acquire_ptr(&runtime->thrd_info->curThreadLock);
+    if (!tl) return 0;
+    ThreadLock *jtl = jvm_load_acquire_ptr(&tl->thread_lock);
+    if (!jtl) return 0;
+    if (mtx_trylock(&jtl->mutex_lock) == thrd_success) {
+        cnd_broadcast(&jtl->thread_cond);
+        mtx_unlock(&jtl->mutex_lock);
+    } else {
+        cnd_broadcast(&jtl->thread_cond);
+    }
     return 0;
 }
 
 s32 jthread_sleep(Runtime *runtime, s64 ms) {
-    static const s64 PERIOD = 500;
-    // Prevent hyper-frequent 1-24ms sleep loops in background (e.g. Math.max(1, 40 - dt) when game tick
-    // overruns 40ms in interpreted miniJVM) from triggering iOS WAKEUPS_FATAL / CPU_FATAL SIGKILL.
-    if (ms > 0 && ms < 25 && j2me_render_is_background()) {
-        ms = 25;
+    static const s64 PERIOD = 100;
+    if (ms < 0) ms = 0;
+    // Prevent hyper-frequent 0-24ms sleep loops in background (including Thread.sleep(0) spin loops
+    // or Math.max(1, 40 - dt) when game tick overruns 40ms in interpreted miniJVM) from triggering
+    // iOS WAKEUPS_FATAL / EXC_CPU_USAGE SIGKILL.
+    if (j2me_render_is_background()) {
+        s64 min_bg = _bg_min_sleep_ms();
+        if (ms < min_bg) ms = min_bg;
+    }
+    runtime->thrd_info->bg_pace_last_ms = 0;
+    runtime->thrd_info->bg_burst_start_ms = 0;
+    if (jvm_load_acquire_u8(&runtime->thrd_info->is_interrupt) || jvm_load_acquire_u8(&runtime->thrd_info->is_stop)) {
+        return check_throw_interruptexception(runtime);
     }
     jthread_block_enter(runtime);
     u8 thread_status = runtime->thrd_info->thread_status;
-    runtime->thrd_info->thread_status = THREAD_STATUS_SLEEPING;
-    if (ms < PERIOD) {
+    jvm_store_release_u8(&runtime->thrd_info->thread_status, THREAD_STATUS_SLEEPING);
+    if (ms <= PERIOD) {
         threadSleep(ms);
     } else {
         s64 sleeped = 0, remain;
         while (sleeped < ms) {
             remain = ms - sleeped;
-            threadSleep(remain < PERIOD ? remain : PERIOD);
-            sleeped += PERIOD;
-            if (runtime->thrd_info->is_interrupt || runtime->thrd_info->is_stop) {
+            s64 chunk = remain < PERIOD ? remain : PERIOD;
+            threadSleep(chunk);
+            sleeped += chunk;
+            if (jvm_load_acquire_u8(&runtime->thrd_info->is_interrupt) || jvm_load_acquire_u8(&runtime->thrd_info->is_stop)) {
                 break;
             }
         }
     }
-    runtime->thrd_info->thread_status = thread_status;
+    jvm_store_release_u8(&runtime->thrd_info->thread_status, thread_status);
     jthread_block_exit(runtime);
-    return check_throw_interruptexception(runtime);;
+    return check_throw_interruptexception(runtime);
 }
 
 s32 check_throw_interruptexception(Runtime *runtime) {

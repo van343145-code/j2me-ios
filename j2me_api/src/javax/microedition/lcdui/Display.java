@@ -239,11 +239,15 @@ public class Display {
             } catch (Throwable ignored) {}
             if (current instanceof Canvas) {
                 Canvas canvas = (Canvas) current;
-                if (renderActive && wasInBackground) {
-                    // Just woke up, unlocked, or gained tab focus: force immediate full repaint
-                    canvas.forceFullRepaint();
-                } else if (!renderActive) {
-                    canvas.flushTrailingRepaintIfNeeded();
+                if (renderActive) {
+                    if (wasInBackground) {
+                        // Just woke up, unlocked, or gained tab focus: force immediate full repaint
+                        canvas.forceFullRepaint();
+                    } else {
+                        // Flush any deferred dirty repaint accumulated during a throttled transition
+                        canvas.flushTrailingRepaintIfNeeded();
+                    }
+                } else {
                     canvas.releaseHiddenContext();
                 }
             }

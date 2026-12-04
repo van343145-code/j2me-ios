@@ -331,6 +331,8 @@ void jvm_bridge_destroy_slot(int slot) {
         }
         thread_stop_all(jvm);
         jvm_destroy(jvm);
+        j2me_render_cleanup_slot(slot, jvm);
+        j2me_input_reset_slot(slot);
         j2me_ui_reset_slot(slot);
         pthread_mutex_lock(&g_slots_lock);
         g_slots[slot].retiring_jvm = NULL;

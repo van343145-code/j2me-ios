@@ -32,6 +32,9 @@ void j2me_render_stop(void);
 /// Clean up all render resources. Call between game sessions (after j2me_render_stop).
 void j2me_render_cleanup(void);
 
+/// Clean up leaked render contexts and images owned by a single retiring slot/JVM without touching other active tabs.
+void j2me_render_cleanup_slot(int slot, void *jvm);
+
 /// Enable/disable background low-CPU mode (skips screen CG rasterization & CGImage flush
 /// while keeping JVM logic, offscreen Image operations, and network sockets running 100%).
 void j2me_render_set_background(int is_bg);

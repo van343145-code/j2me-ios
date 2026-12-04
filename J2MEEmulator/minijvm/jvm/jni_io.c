@@ -286,7 +286,7 @@ s32 org_mini_net_SocketNative_accept0(Runtime *runtime, JClass *clazz) {
             jthread_block_enter(runtime);
             ret = mbedtls_net_accept(ctx, &cltsock->contex, NULL, 0, NULL);
             jthread_block_exit(runtime);
-            if (runtime->thrd_info->is_interrupt) {//vm notify thread destroy
+            if (runtime->thrd_info->is_interrupt || runtime->thrd_info->is_stop) {//vm notify thread destroy
                 ret = -1;
                 break;
             }
@@ -373,7 +373,7 @@ static s32 sock_recv(VmSock *vmsock, u8 *buf, s32 count, Runtime *runtime) {
             // while still waking instantly on incoming TCP data via select().
             ret = mbedtls_net_recv_timeout(&vmsock->contex, buf, count, vmsock->rcv_time_out ? vmsock->rcv_time_out : 500);
         }
-        if (runtime->thrd_info->is_interrupt) {//vm waiting for destroy
+        if (runtime->thrd_info->is_interrupt || runtime->thrd_info->is_stop) {//vm waiting for destroy
             ret = -1;
             break;
         }
@@ -455,7 +455,7 @@ s32 org_mini_net_SocketNative_writeBuf(Runtime *runtime, JClass *clazz) {
         jthread_block_enter(runtime);
         while (1) {
             ret = mbedtls_net_send(ctx, (const u8 *) jbyte_arr->arr_body + offset, count);
-            if (runtime->thrd_info->is_interrupt) {
+            if (runtime->thrd_info->is_interrupt || runtime->thrd_info->is_stop) {
                 ret = -1;
                 break;
             }
@@ -494,7 +494,7 @@ s32 org_mini_net_SocketNative_writeByte(Runtime *runtime, JClass *clazz) {
         jthread_block_enter(runtime);
         while (1) {
             ret = mbedtls_net_send(ctx, &b, 1);
-            if (runtime->thrd_info->is_interrupt) {
+            if (runtime->thrd_info->is_interrupt || runtime->thrd_info->is_stop) {
                 ret = -1;
                 break;
             }
@@ -533,6 +533,7 @@ s32 org_mini_net_SocketNative_available0(Runtime *runtime, JClass *clazz) {
 
 s32 org_mini_net_SocketNative_close0(Runtime *runtime, JClass *clazz) {
     Instance *vmarr = localvar_getRefer(runtime->localvar, 0);
+    if (!vmarr) return 0;
     VmSock *vmsock = (VmSock *) vmarr->arr_body;
     mbedtls_net_context *ctx = &vmsock->contex;
     if (ctx && ctx->fd >= 0) {

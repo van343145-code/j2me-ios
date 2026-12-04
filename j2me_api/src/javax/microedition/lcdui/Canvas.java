@@ -77,12 +77,67 @@ public abstract class Canvas extends Displayable {
      */
     private static final long BG_FRAME_INTERVAL_MS = 100L; // ~10 FPS cool pace in background / hidden tabs (keeps auto smooth, prevents iOS 50% CPU_FATAL)
     private volatile boolean pendingBgFlush = false;
+    private volatile boolean pendingContextRelease = false;
+    private final ReleaseContextEvent releaseContextEvent = new ReleaseContextEvent();
 
     private static boolean isRenderThrottled() {
         try {
             return NativeBridge.isBackground() || !NativeBridge.isSlotRenderActive();
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /**
+     * Releases hidden native CGContext asynchronously on MIDletEventQueue so Display.runEventLoop()
+     * NEVER deadlocks on paintLock when a game's paint() is slow or busy.
+     */
+    private class ReleaseContextEvent extends Event {
+        private boolean enqueued = false;
+
+        @Override
+        public void process() {
+            synchronized (this) {
+                enqueued = false;
+            }
+            if (!pendingContextRelease || nativeContext == 0 || !isRenderThrottled()) {
+                return;
+            }
+            synchronized (paintLock) {
+                if (pendingContextRelease && nativeContext != 0 && isRenderThrottled()) {
+                    pendingContextRelease = false;
+                    NativeBridge.destroyContext(nativeContext);
+                    nativeContext = 0;
+                    graphics = null;
+                    synchronized (paintEvent.clip) {
+                        paintEvent.invalidateClip(Canvas.this, 0, 0, width, height);
+                        pendingBgFlush = true;
+                    }
+                }
+            }
+        }
+
+        @Override
+        public void recycle() {
+            synchronized (this) {
+                enqueued = false;
+            }
+        }
+
+        @Override
+        public void enterQueue() {
+        }
+
+        @Override
+        public void leaveQueue() {
+            synchronized (this) {
+                enqueued = false;
+            }
+        }
+
+        @Override
+        public boolean placeableAfter(Event event) {
+            return event != this;
         }
     }
 
@@ -101,7 +156,15 @@ public abstract class Canvas extends Displayable {
             int l, t, r, b;
             synchronized (clip) {
                 isPending = false;
+                if (throttled) {
+                    // Preserve dirty clip while throttled so foreground resume never loses pending redraws.
+                    if (!clip.isEmpty()) {
+                        pendingBgFlush = true;
+                    }
+                    return;
+                }
                 pendingBgFlush = false;
+                pendingContextRelease = false;
                 l = clip.left;
                 t = clip.top;
                 r = clip.right;
@@ -110,11 +173,6 @@ public abstract class Canvas extends Displayable {
             }
 
             if (l >= r || t >= b) {
-                return;
-            }
-
-            if (throttled) {
-                pendingBgFlush = true;
                 return;
             }
 
@@ -233,34 +291,37 @@ public abstract class Canvas extends Displayable {
     }
 
     /**
-     * Release native offscreen CGContext buffer while this Canvas is hidden or backgrounded,
-     * so 24 hidden tabs use 0 screen bitmap bytes.
+     * Request asynchronous release of native offscreen CGContext buffer while this Canvas is hidden
+     * or backgrounded, so 24+ hidden tabs use 0 screen bitmap bytes without ever blocking Display.runEventLoop().
      */
     void releaseHiddenContext() {
         if (nativeContext == 0 || !isRenderThrottled()) return;
-        synchronized (paintLock) {
-            if (nativeContext != 0 && isRenderThrottled()) {
-                NativeBridge.destroyContext(nativeContext);
-                nativeContext = 0;
-                graphics = null;
-                synchronized (paintEvent.clip) {
-                    paintEvent.invalidateClip(this, 0, 0, width, height);
-                    pendingBgFlush = true;
-                }
+        pendingContextRelease = true;
+        boolean shouldPost;
+        synchronized (releaseContextEvent) {
+            shouldPost = !releaseContextEvent.enqueued;
+            if (shouldPost) {
+                releaseContextEvent.enqueued = true;
             }
+        }
+        if (shouldPost) {
+            Display.postEvent(releaseContextEvent);
         }
     }
 
     /**
-     * Flush any trailing background repaint queued during throttled frame window (skipped while still throttled;
-     * Display.runEventLoop triggers forceFullRepaint() automatically upon foreground/focus resume).
+     * Flush any trailing background repaint queued during throttled frame window once visible again.
      */
     void flushTrailingRepaintIfNeeded() {
         if (!isShown() || !pendingBgFlush || isRenderThrottled()) return;
+        pendingContextRelease = false;
         boolean post;
         synchronized (paintEvent.clip) {
             pendingBgFlush = false;
-            post = (paintEvent.clip.left < paintEvent.clip.right && paintEvent.clip.top < paintEvent.clip.bottom) && !paintEvent.isPending;
+            if (paintEvent.clip.isEmpty()) {
+                paintEvent.invalidateClip(this, 0, 0, width, height);
+            }
+            post = !paintEvent.clip.isEmpty() && !paintEvent.isPending;
             if (post) {
                 paintEvent.isPending = true;
             }
@@ -312,6 +373,7 @@ public abstract class Canvas extends Displayable {
 
     public void forceFullRepaint() {
         if (!isShown()) return;
+        pendingContextRelease = false;
         synchronized (paintEvent.clip) {
             pendingBgFlush = false;
             paintEvent.invalidateClip(this, 0, 0, width, height);

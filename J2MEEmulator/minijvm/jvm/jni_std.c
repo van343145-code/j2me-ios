@@ -604,6 +604,10 @@ s32 java_lang_Object_hashCode(Runtime *runtime, JClass *clazz) {
 s32 java_lang_Object_notify(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     Instance *ins = (Instance *) localvar_getRefer(runtime->localvar, 0);
+    if (!ins) {
+        _null_throw_exception(stack, runtime);
+        return RUNTIME_STATUS_EXCEPTION;
+    }
 
     jthread_notify(&ins->mb, runtime);
 #if _JVM_DEBUG_LOG_LEVEL > 5
@@ -616,6 +620,10 @@ s32 java_lang_Object_notify(Runtime *runtime, JClass *clazz) {
 s32 java_lang_Object_notifyAll(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     Instance *ins = (Instance *) localvar_getRefer(runtime->localvar, 0);
+    if (!ins) {
+        _null_throw_exception(stack, runtime);
+        return RUNTIME_STATUS_EXCEPTION;
+    }
     jthread_notifyAll(&ins->mb, runtime);
 #if _JVM_DEBUG_LOG_LEVEL > 5
     invoke_deepth(runtime);
@@ -627,6 +635,10 @@ s32 java_lang_Object_notifyAll(Runtime *runtime, JClass *clazz) {
 s32 java_lang_Object_wait(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     Instance *ins = (Instance *) localvar_getRefer(runtime->localvar, 0);
+    if (!ins) {
+        _null_throw_exception(stack, runtime);
+        return RUNTIME_STATUS_EXCEPTION;
+    }
     Long2Double l2d;
     l2d.l = localvar_getLong(runtime->localvar, 1);
 #if _JVM_DEBUG_LOG_LEVEL > 5
@@ -1123,7 +1135,11 @@ s32 java_lang_System_nanotime(Runtime *runtime, JClass *clazz) {
 s32 java_lang_System_identityHashCode(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     Instance *tmps = (Instance *) localvar_getRefer(runtime->localvar, 0);
-    push_ref(stack, (__refer) tmps);
+    // Must push an int (matching java_lang_Object_hashCode and returning 0 for null).
+    // Previously called push_ref() which wrote rvalue and left ivalue uninitialized garbage!
+    u64 a = (u64) (intptr_t) tmps;
+    s32 h = tmps ? (s32) (a ^ (a >> 32)) : 0;
+    push_int(stack, h);
 
 #if _JVM_DEBUG_LOG_LEVEL > 5
     invoke_deepth(runtime);
@@ -1314,7 +1330,7 @@ s32 java_lang_Thread_interrupted0(Runtime *runtime, JClass *clazz) {
         push_int(runtime->stack, 0);
     } else {
         Runtime *rt_thread = jthread_get_stackframe_value(runtime->jvm, ins_thread);
-        push_int(runtime->stack, rt_thread->thrd_info->is_interrupt != 0);
+        push_int(runtime->stack, (rt_thread && rt_thread->thrd_info && rt_thread->thrd_info->is_interrupt != 0) ? 1 : 0);
     }
     return 0;
 }

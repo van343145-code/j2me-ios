@@ -15,22 +15,25 @@
 #include <errno.h>
 
 // ============================================================
-// Ring buffer + condition variable
+// Per-slot ring buffers + condition variables
 // ============================================================
 
-#define INPUT_QUEUE_SIZE 1024
-#define INPUT_QUEUE_MASK (INPUT_QUEUE_SIZE - 1)
+#define SLOT_INPUT_QUEUE_SIZE 128
+#define SLOT_INPUT_QUEUE_MASK (SLOT_INPUT_QUEUE_SIZE - 1)
 
 typedef struct {
     int type;
     int x, y;
     int keyCode;
-    int slot;
 } InputEvent;
 
-static InputEvent g_queue[INPUT_QUEUE_SIZE];
-static int g_write_pos;
-static int g_read_pos;
+typedef struct {
+    InputEvent events[SLOT_INPUT_QUEUE_SIZE];
+    int write_pos;
+    int read_pos;
+} SlotInputQueue;
+
+static SlotInputQueue g_slot_queues[JVM_BRIDGE_MAX_SLOTS];
 static pthread_mutex_t g_input_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_input_cond = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t g_slot_cond[JVM_BRIDGE_MAX_SLOTS];
@@ -50,35 +53,39 @@ void j2me_input_set_canvas_size(int width, int height) {
     g_canvas_height = height;
 }
 
-static void enqueue_event(int type, int x, int y, int keyCode) {
+static void enqueue_event_for_slot(int slot, int type, int x, int y, int keyCode) {
+    if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return;
     pthread_once(&g_slot_cond_once, init_slot_conds);
-    int slot = jvm_bridge_get_focused_slot();
     pthread_mutex_lock(&g_input_lock);
-    int next = (g_write_pos + 1) & INPUT_QUEUE_MASK;
-    if (next != g_read_pos) {
-        g_queue[g_write_pos] = (InputEvent){type, x, y, keyCode, slot};
-        g_write_pos = next;
+    SlotInputQueue *q = &g_slot_queues[slot];
+    int next = (q->write_pos + 1) & SLOT_INPUT_QUEUE_MASK;
+    if (next == q->read_pos) {
+        // Queue full: drop oldest event so new input/repaint is never silently lost
+        q->read_pos = (q->read_pos + 1) & SLOT_INPUT_QUEUE_MASK;
     }
-    if (slot >= 0 && slot < JVM_BRIDGE_MAX_SLOTS) {
-        pthread_cond_signal(&g_slot_cond[slot]);
-    } else {
-        pthread_cond_broadcast(&g_input_cond);
-    }
+    q->events[q->write_pos] = (InputEvent){type, x, y, keyCode};
+    q->write_pos = next;
+    pthread_cond_signal(&g_slot_cond[slot]);
     pthread_mutex_unlock(&g_input_lock);
 }
 
+static void enqueue_event(int type, int x, int y, int keyCode) {
+    enqueue_event_for_slot(jvm_bridge_get_focused_slot(), type, x, y, keyCode);
+}
+
 static int dequeue_event(int slot, InputEvent *out) {
+    if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return 0;
     int found = 0;
+    int isFocused = (slot == jvm_bridge_get_focused_slot());
     pthread_mutex_lock(&g_input_lock);
-    if (slot == jvm_bridge_get_focused_slot()) {
-        while (g_read_pos != g_write_pos) {
-            InputEvent event = g_queue[g_read_pos];
-            g_read_pos = (g_read_pos + 1) & INPUT_QUEUE_MASK;
-            if (event.slot == slot) {
-                *out = event;
-                found = 1;
-                break;
-            }
+    SlotInputQueue *q = &g_slot_queues[slot];
+    if (q->read_pos != q->write_pos) {
+        InputEvent head = q->events[q->read_pos];
+        // Focused slot receives all its queued events; non-focused slot still drains FORCE_REPAINT cleanly.
+        if (isFocused || head.type == J2ME_INPUT_FORCE_REPAINT) {
+            q->read_pos = (q->read_pos + 1) & SLOT_INPUT_QUEUE_MASK;
+            *out = head;
+            found = 1;
         }
     }
     pthread_mutex_unlock(&g_input_lock);
@@ -111,6 +118,10 @@ void j2me_input_post_repaint(void) {
     enqueue_event(J2ME_INPUT_FORCE_REPAINT, 0, 0, 0);
 }
 
+void j2me_input_post_repaint_slot(int slot) {
+    enqueue_event_for_slot(slot, J2ME_INPUT_FORCE_REPAINT, 0, 0, 0);
+}
+
 void j2me_input_wake_all(void) {
     pthread_once(&g_slot_cond_once, init_slot_conds);
     pthread_mutex_lock(&g_input_lock);
@@ -129,9 +140,8 @@ void j2me_input_wake_all(void) {
 static s32 n_pollInputEvent(Runtime *runtime, JClass *clazz) {
     JniEnv *env = runtime->jnienv;
 
-    // Only the currently focused slot consumes input events from the UI
     int slot = jvm_bridge_find_jvm_slot(runtime->jvm);
-    if (slot != jvm_bridge_get_focused_slot()) {
+    if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) {
         env->push_ref(runtime->stack, NULL);
         return RUNTIME_STATUS_NORMAL;
     }
@@ -161,7 +171,7 @@ static s32 n_pollInputEvent(Runtime *runtime, JClass *clazz) {
 // ============================================================
 // Native method: NativeBridge.waitForInput(int timeoutMs)
 // Blocks cleanly in the kernel until an event arrives, stop is requested,
-// or timeoutMs expires — marks thread as THREAD_STATUS_WAIT so miniJVM GC
+// or timeoutMs expires — marks thread as blocking so miniJVM GC
 // never stalls waiting for this thread!
 // ============================================================
 
@@ -179,7 +189,14 @@ static s32 n_waitForInput(Runtime *runtime, JClass *clazz) {
     pthread_once(&g_slot_cond_once, init_slot_conds);
     jthread_block_enter(runtime);
     pthread_mutex_lock(&g_input_lock);
-    int hasPending = (slot == jvm_bridge_get_focused_slot() && g_read_pos != g_write_pos);
+    int hasPending = 0;
+    if (slot >= 0 && slot < JVM_BRIDGE_MAX_SLOTS) {
+        SlotInputQueue *q = &g_slot_queues[slot];
+        if (q->read_pos != q->write_pos) {
+            int isFocused = (slot == jvm_bridge_get_focused_slot());
+            hasPending = isFocused || (q->events[q->read_pos].type == J2ME_INPUT_FORCE_REPAINT);
+        }
+    }
     if (!hasPending && !(slot >= 0 && jvm_bridge_is_slot_stop_requested(slot))) {
         struct timeval tv;
         gettimeofday(&tv, NULL);
@@ -207,20 +224,30 @@ static s32 n_isStopRequested(Runtime *runtime, JClass *clazz) {
 }
 
 // ============================================================
-// Reset (call between game sessions)
+// Reset (call per-slot on tab close or globally between game sessions)
 // ============================================================
+
+void j2me_input_reset_slot(int slot) {
+    if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return;
+    pthread_once(&g_slot_cond_once, init_slot_conds);
+    pthread_mutex_lock(&g_input_lock);
+    g_slot_queues[slot].write_pos = 0;
+    g_slot_queues[slot].read_pos = 0;
+    pthread_cond_broadcast(&g_slot_cond[slot]);
+    pthread_mutex_unlock(&g_input_lock);
+}
 
 void j2me_input_reset(void) {
     pthread_once(&g_slot_cond_once, init_slot_conds);
     pthread_mutex_lock(&g_input_lock);
-    g_write_pos = 0;
-    g_read_pos = 0;
-    pthread_cond_broadcast(&g_input_cond);
     for (int i = 0; i < JVM_BRIDGE_MAX_SLOTS; i++) {
+        g_slot_queues[i].write_pos = 0;
+        g_slot_queues[i].read_pos = 0;
         pthread_cond_broadcast(&g_slot_cond[i]);
     }
+    pthread_cond_broadcast(&g_input_cond);
     pthread_mutex_unlock(&g_input_lock);
-    printf("[J2ME Input] Ring buffer reset\n");
+    printf("[J2ME Input] Per-slot ring buffers reset\n");
 }
 
 // ============================================================

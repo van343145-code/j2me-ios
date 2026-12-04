@@ -617,6 +617,33 @@ static inline void jvm_store_release_s8(volatile s8 *ptr, s8 val) {
     *ptr = val;
 #endif
 }
+
+static inline u8 jvm_load_acquire_u8(const volatile u8 *ptr) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __atomic_load_n(ptr, __ATOMIC_ACQUIRE);
+#else
+    u8 v = *ptr;
+    MEMORY_BARRIER();
+    return v;
+#endif
+}
+
+static inline void jvm_store_release_u8(volatile u8 *ptr, u8 val) {
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(ptr, val, __ATOMIC_RELEASE);
+#else
+    MEMORY_BARRIER();
+    *ptr = val;
+#endif
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+#define jvm_load_acquire_ptr(ptr) __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
+#define jvm_store_release_ptr(ptr, val) __atomic_store_n((ptr), (val), __ATOMIC_RELEASE)
+#else
+#define jvm_load_acquire_ptr(ptr) ({ __typeof__(*(ptr)) _v = *(ptr); MEMORY_BARRIER(); _v; })
+#define jvm_store_release_ptr(ptr, val) do { MEMORY_BARRIER(); *(ptr) = (val); } while (0)
+#endif
 //线程
 enum {
     THREAD_STATUS_NEW,
@@ -843,6 +870,8 @@ typedef struct _ConstantMethodRef {
     Utf8String *descriptor;
     Utf8String *clsName;
     Pairlist *virtual_methods;
+    JClass *volatile mono_clazz;
+    MethodInfo *mono_method;
 } ConstantMethodRef, ConstantInterfaceMethodRef;
 
 typedef struct _ConstantMethodHandle {
@@ -1373,6 +1402,9 @@ struct _JavaThreadInfo {
     u8 type;// gc /jdwp /normal
     s64 wait_spin_window_ms;
     s32 wait_spin_count;
+    u32 bg_branch_ticks;
+    s64 bg_pace_last_ms;
+    s64 bg_burst_start_ms;
 
     thrd_t pthread;
     //调试器相关字段

@@ -34,13 +34,19 @@ void j2me_input_post_key(int type, int keyCode);
 /// Request an immediate canvas repaint on the focused slot without injecting any touch/key.
 void j2me_input_post_repaint(void);
 
+/// Request an immediate canvas repaint on a specific slot.
+void j2me_input_post_repaint_slot(int slot);
+
 /// Wake any threads waiting in NativeBridge.waitForInput (e.g. on focus switch or stop).
 void j2me_input_wake_all(void);
 
 /// Set virtual canvas size for coordinate conversion.
 void j2me_input_set_canvas_size(int width, int height);
 
-/// Reset input state (clear ring buffer). Call between game sessions.
+/// Reset input state for a single slot when closing a tab.
+void j2me_input_reset_slot(int slot);
+
+/// Reset input state (clear all per-slot ring buffers). Call between game sessions.
 void j2me_input_reset(void);
 
 #ifdef __cplusplus

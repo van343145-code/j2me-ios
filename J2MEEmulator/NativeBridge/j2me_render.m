@@ -274,15 +274,28 @@ static void enqueue_dead_img(RenderImage *img) {
 }
 
 static spinlock_t g_dead_lock = {0, 0, 0};
+static s64 g_last_dead_promote_ms = 0;
 
-static void process_dead_shells(void) {
+static void process_dead_shells_internal(int force) {
+    RenderContext *rc = NULL;
+    RenderImage *img = NULL;
+    s64 now = currentTimeMillis();
+
     spin_lock(&g_dead_lock);
-    // Free gen1 (dead for 1+ frames — all in-flight acquires have completed)
-    RenderContext *rc = g_dead_rc_gen1;
+    // Multi-tab grace period: promote at most once every 250ms during normal execution
+    // so concurrent flushToScreen()/GC calls across tabs cannot prematurely free a shell
+    // while another thread is inside rc_acquire()/img_acquire().
+    if (!force && g_last_dead_promote_ms != 0 && (now - g_last_dead_promote_ms) < 250) {
+        spin_unlock(&g_dead_lock);
+        return;
+    }
+    g_last_dead_promote_ms = now;
+    // Free gen1 (dead for >= 250ms — all in-flight acquires have completed)
+    rc = g_dead_rc_gen1;
     g_dead_rc_gen1 = NULL;
-    RenderImage *img = g_dead_img_gen1;
+    img = g_dead_img_gen1;
     g_dead_img_gen1 = NULL;
-    // Promote gen0 → gen1
+    // Promote gen0 -> gen1
     g_dead_rc_gen1 = atomic_exchange_explicit(&g_dead_rc_gen0, NULL, memory_order_acquire);
     g_dead_img_gen1 = atomic_exchange_explicit(&g_dead_img_gen0, NULL, memory_order_acquire);
     spin_unlock(&g_dead_lock);
@@ -291,8 +304,12 @@ static void process_dead_shells(void) {
     while (img) { RenderImage *next = img->next_dead; free(img); img = next; }
 }
 
+static void process_dead_shells(void) {
+    process_dead_shells_internal(0);
+}
+
 void j2me_render_purge_dead_shells(void) {
-    process_dead_shells();
+    process_dead_shells_internal(0);
 }
 
 // ============================================================
@@ -422,7 +439,9 @@ static inline void applyStrokeStyle(CGContextRef ctx, int style) {
 // ============================================================
 
 static RenderContext *createRenderContext(int width, int height, void *jvm, int slot) {
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return NULL;
     RenderContext *rc = (RenderContext *)calloc(1, sizeof(RenderContext));
+    if (!rc) return NULL;
     atomic_init(&rc->refcount, 1);
     rc->width = width;
     rc->height = height;
@@ -430,6 +449,10 @@ static RenderContext *createRenderContext(int width, int height, void *jvm, int 
     CGColorSpaceRef cs = getColorSpace();
     rc->ctx = CGBitmapContextCreate(NULL, width, height, 8, width * 4,
                                      cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    if (!rc->ctx) {
+        free(rc);
+        return NULL;
+    }
     CGContextTranslateCTM(rc->ctx, 0, height);
     CGContextScaleCTM(rc->ctx, 1.0, -1.0);
     CGContextSaveGState(rc->ctx); // Save base state (CTM) at depth 1 for safe clip rewinds
@@ -467,7 +490,9 @@ static void destroyRenderContext(RenderContext *rc) {
 // ============================================================
 
 static RenderImage *createMutableImage(int width, int height, void *jvm, int slot) {
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return NULL;
     RenderImage *img = (RenderImage *)calloc(1, sizeof(RenderImage));
+    if (!img) return NULL;
     atomic_init(&img->refcount, 1);
     img->width = width;
     img->height = height;
@@ -478,6 +503,10 @@ static RenderImage *createMutableImage(int width, int height, void *jvm, int slo
     CGColorSpaceRef cs = getColorSpace();
     img->ctx = CGBitmapContextCreate(NULL, width, height, 8, width * 4,
                                       cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    if (!img->ctx) {
+        free(img);
+        return NULL;
+    }
     CGContextClearRect(img->ctx, CGRectMake(0, 0, width, height));
     CGContextTranslateCTM(img->ctx, 0, height);
     CGContextScaleCTM(img->ctx, 1.0, -1.0);
@@ -1120,6 +1149,8 @@ static s32 n_getImageContext(Runtime *runtime, JClass *clazz) {
         rc->strokeStyle = 0;
         rc->font = CTFontCreateWithName(CFSTR("Helvetica"), 14.0, NULL);
         rc->ownsPixels = 0; // pixels owned by the RenderImage, not this wrapper
+        rc->slot = img->slot;
+        rc->jvm = img->jvm;
         setColorFromARGB(rc->ctx, rc->currentArgb);
         applyStrokeStyle(rc->ctx, rc->strokeStyle);
         track_rc(rc);
@@ -1644,12 +1675,100 @@ void j2me_render_stop(void) {
     g_render_stopped = 1;
 }
 
+void j2me_render_cleanup_slot(int slot, void *jvm) {
+    if (!jvm) return;
+
+    RenderContext *rc_victims = NULL;
+    RenderImage *img_victims = NULL;
+    int rc_freed = 0, img_freed = 0;
+
+    spin_lock(&g_track_lock);
+    RenderContext *rc = g_live_rc_head;
+    while (rc) {
+        RenderContext *next = rc->next_live;
+        if (rc->jvm == jvm) {
+            if (rc->prev_live) rc->prev_live->next_live = rc->next_live;
+            else g_live_rc_head = rc->next_live;
+            if (rc->next_live) rc->next_live->prev_live = rc->prev_live;
+            rc->prev_live = NULL;
+            rc->next_live = rc_victims;
+            rc_victims = rc;
+            if (g_live_rc_count > 0) g_live_rc_count--;
+            rc_freed++;
+        }
+        rc = next;
+    }
+
+    RenderImage *img = g_live_img_head;
+    while (img) {
+        RenderImage *next = img->next_live;
+        if (img->jvm == jvm) {
+            if (img->prev_live) img->prev_live->next_live = img->next_live;
+            else g_live_img_head = img->next_live;
+            if (img->next_live) img->next_live->prev_live = img->prev_live;
+            img->prev_live = NULL;
+            img->next_live = img_victims;
+            img_victims = img;
+            if (g_live_img_count > 0) g_live_img_count--;
+            img_freed++;
+        }
+        img = next;
+    }
+    spin_unlock(&g_track_lock);
+
+    while (rc_victims) {
+        RenderContext *cur = rc_victims;
+        rc_victims = cur->next_live;
+        cur->next_live = NULL;
+        atomic_store_explicit(&cur->refcount, 0, memory_order_release);
+        cur->jvm = NULL;
+        cur->countedBytes = 0;
+        CGContextRef ctx = cur->ctx;
+        cur->ctx = NULL;
+        int isOwner = cur->ownsPixels;
+        cur->ownsPixels = 0;
+        CTFontRef font = __atomic_exchange_n(&cur->font, NULL, __ATOMIC_ACQ_REL);
+        if (ctx) {
+            if (isOwner) CGContextRestoreGState(ctx);
+            CGContextRelease(ctx);
+        }
+        if (font) CFRelease(font);
+        enqueue_dead_rc(cur);
+    }
+
+    while (img_victims) {
+        RenderImage *cur = img_victims;
+        img_victims = cur->next_live;
+        cur->next_live = NULL;
+        atomic_store_explicit(&cur->refcount, 0, memory_order_release);
+        cur->jvm = NULL;
+        cur->countedBytes = 0;
+        SharedImageEntry *se = cur->sharedEntry;
+        cur->sharedEntry = NULL;
+        CGImageRef ci = cur->cachedImage;
+        cur->cachedImage = NULL;
+        if (ci) CGImageRelease(ci);
+        CGContextRef ctx = cur->ctx;
+        cur->ctx = NULL;
+        if (ctx) {
+            if (cur->isMutable) CGContextRestoreGState(ctx);
+            CGContextRelease(ctx);
+        }
+        if (se) shared_img_release(se);
+        enqueue_dead_img(cur);
+    }
+
+    if (rc_freed > 0 || img_freed > 0) {
+        printf("[J2ME Render] Slot %d cleanup: %d contexts, %d images released\n", slot, rc_freed, img_freed);
+    }
+}
+
 void j2me_render_cleanup(void) {
     // g_render_stopped must already be set (via j2me_render_stop).
-    // Two passes needed: first frees gen1 and promotes gen0→gen1,
+    // Two forced passes needed: first frees gen1 and promotes gen0->gen1,
     // second frees promoted gen1 (was gen0). After both, all dead shells are freed.
-    process_dead_shells();
-    process_dead_shells();
+    process_dead_shells_internal(1);
+    process_dead_shells_internal(1);
 
     // Force-release all still-live RenderContexts (never destroyed by Java).
     spin_lock(&g_track_lock);

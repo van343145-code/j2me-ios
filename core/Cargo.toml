@@ -1,0 +1,19 @@
+[package]
+name = "nso_core"
+version = "0.1.0"
+edition = "2021"
+description = "NSOVTIDOL Multi-Instance Headless Core, NSO TCP Protocol, Terrain Physics, and iOS FFI Bridge"
+
+[lib]
+name = "nso_core"
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "nso-qltk"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

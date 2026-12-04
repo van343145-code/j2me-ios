@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>NSOVTIDOL QLTK · Live Core</title>
+  <style>
+    :root {
+      --bg: #0f131a; --card: #171d27; --surface: #11161f; --border: #2a3444;
+      --fg: #edf2f7; --muted: #93a1b5; --primary: #2563eb; --primary-fg: #ffffff;
+      --success: #22c55e; --warn: #f59e0b; --err: #ef4444;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); font-size: 13px; }
+    .app { max-width: 980px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
+    .topbar { padding: 10px 12px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; position: sticky; top: 0; z-index: 20; }
+    .title { font-weight: 700; font-size: 14px; }
+    .sub { color: var(--muted); font-size: 12px; font-family: ui-monospace, monospace; }
+    .btn { border: 1px solid var(--border); background: var(--surface); color: var(--fg); padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+    .btn-sm { padding: 4px 8px; font-size: 12px; border-radius: 6px; }
+    .grid-main { display: grid; grid-template-columns: 1fr; gap: 10px; padding: 10px; flex: 1; }
+    @media (min-width: 820px) { .grid-main { grid-template-columns: 1fr 1.05fr; align-items: start; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 10px; background: var(--card); border-top: 1px solid var(--border); position: sticky; bottom: 0; z-index: 20; }
+    .acc-list { display: flex; flex-direction: column; gap: 6px; max-height: 460px; overflow-y: auto; }
+    .acc-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
+    .acc-item.viewing { border-color: var(--primary); }
+    .acc-item.dim { opacity: 0.7; }
+    .dot { width: 8px; height: 8px; border-radius: 99px; display: inline-block; flex-shrink: 0; }
+    .dot.on { background: var(--success); }
+    .dot.idle { background: var(--warn); }
+    .dot.off { background: var(--muted); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .field { background: var(--surface); border: 1px solid var(--border); color: var(--fg); border-radius: 8px; padding: 5px 8px; font-size: 12px; }
+    .chk-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); cursor: pointer; }
+    .section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 9px; display: flex; flex-direction: column; gap: 8px; }
+    .hidden { display: none !important; }
+    canvas { width: 100%; display: block; image-rendering: pixelated; image-rendering: crisp-edges; background: #0b1118; }
+    .sleep-overlay { position: fixed; inset: 0; background: #000; color: #9ca3af; z-index: 99; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 24px; cursor: pointer; }
+    .logbox { background: #0b0f15; border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-family: ui-monospace, monospace; font-size: 11px; color: #b6c2d2; max-height: 120px; overflow-y: auto; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div>
+        <div class="title">NSOVTIDOL QLTK · Live Rust Core</div>
+        <div id="topSub" class="sub">Đang kết nối tới Rust Core...</div>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-sm" onclick="openBulk()">+ Nhập TK</button>
+        <button class="btn btn-sm" onclick="toggleSleep(true)">Ngủ OLED</button>
+      </div>
+    </div>
+
+    <div class="grid-main">
+      <!-- LEFT: 2-TAB PANEL -->
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <!-- TAB 1: TÀI KHOẢN -->
+        <div id="pane-accounts" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="section">
+            <div class="row">
+              <label style="display:flex;align-items:center;gap:6px;font-weight:700;cursor:pointer;">
+                <input id="chkAll" type="checkbox" checked onchange="api('select_all', {checked: this.checked})" />
+                <span id="selLbl">Tích tất cả (10/10 TK)</span>
+              </label>
+              <div style="display:flex;gap:4px;">
+                <button class="btn btn-sm" onclick="api('select_range',{from:1,to:5})">1-5</button>
+                <button class="btn btn-sm" onclick="api('select_range',{from:6,to:10})">6-10</button>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <button id="btnSyncOn1" class="btn btn-primary" onclick="syncAuto(true)">▶ Bật Auto đồng bộ (10)</button>
+              <button id="btnSyncOff1" class="btn" onclick="syncAuto(false)">■ Tắt Auto (10)</button>
+            </div>
+          </div>
+          <div id="accList" class="acc-list"></div>
+        </div>
+
+        <!-- TAB 2: CHỨC NĂNG AUTO -->
+        <div id="pane-auto" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="section" style="border-color: var(--primary);">
+            <div class="row">
+              <strong id="autoTargetInfo">Áp đồng bộ cho 10/10 TK đã tích</strong>
+              <button class="btn btn-sm" onclick="switchTab('accounts')">Chọn lại TK</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <button id="btnSyncOn2" class="btn btn-primary" onclick="syncAuto(true)">▶ Lưu &amp; Bật Auto (10)</button>
+              <button class="btn" onclick="syncAuto(false)">■ Tắt Auto đã tích</button>
+            </div>
+          </div>
+
+          <div class="section">
+            <strong>1. Sinh tồn (HP/MP) &amp; Bãi Train (Địa hình thật)</strong>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1.6fr;gap:6px;">
+              <label class="chk-pill">HP&lt;<input id="syncHp" type="number" value="70" min="10" max="95" class="field mono" style="width:50px;padding:2px 4px;" />%</label>
+              <label class="chk-pill">MP&lt;<input id="syncMp" type="number" value="50" min="10" max="95" class="field mono" style="width:50px;padding:2px 4px;" />%</label>
+              <select id="syncMap" class="field">
+                <option value="10">Làng Kojin (Map 10)</option>
+                <option value="22">Làng Tone (Map 22)</option>
+                <option value="27">Làng Haruna (Map 27)</option>
+                <option value="1">Hirosaki (Map 1)</option>
+              </select>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <label class="chk-pill">Khu <input id="syncZone" type="number" value="5" min="0" max="29" class="field mono" style="width:46px;padding:2px 4px;" /></label>
+              <label class="chk-pill"><input id="syncAtk" type="checkbox" checked />Tự tàn sát</label>
+              <label class="chk-pill"><input id="syncPot" type="checkbox" checked />Bơm HP/MP</label>
+              <label class="chk-pill"><input id="syncGoback" type="checkbox" checked />Goback khi chết</label>
+            </div>
+          </div>
+
+          <div class="section">
+            <strong>2. Lọc nhặt đồ &amp; Nhóm PT / Quạt Buff</strong>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <label class="chk-pill"><input id="syncLoot" type="checkbox" checked />Lọc nhặt đồ</label>
+              <label class="chk-pill"><input id="syncSell" type="checkbox" />Cất rương / Bán rác</label>
+              <label class="chk-pill"><input id="syncPt" type="checkbox" />Tự lập nhóm PT</label>
+              <label class="chk-pill"><input id="syncBuff" type="checkbox" />Quạt chia lượt Buff</label>
+            </div>
+          </div>
+
+          <div class="section">
+            <strong>3. Tính năng nâng cao (NSOVTIDOL)</strong>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <label class="chk-pill"><input id="syncElite" type="checkbox" />Canh &amp; Báo TA/TL</label>
+              <label class="chk-pill"><input id="syncCave" type="checkbox" />Đi Hang động</label>
+              <label class="chk-pill"><input id="syncPk" type="checkbox" />PK âm giữ Lv</label>
+              <label class="chk-pill"><input id="syncClone" type="checkbox" />Gọi Phân thân</label>
+              <label class="chk-pill"><input id="syncUpgrade" type="checkbox" />Luyện đá / Đập đồ</label>
+              <label class="chk-pill"><input id="syncReconn" type="checkbox" checked />Auto Reconnect</label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compact CMD + Live Core Log -->
+        <div style="display:flex;gap:6px;margin-top:4px;">
+          <input id="cmdInput" class="field mono" style="flex:1;" placeholder="CMD: st | sel 1-5 | sync 75 55 22 7 | view 2 | hide" onkeydown="if(event.key==='Enter')sendCmd()" />
+          <button class="btn" onclick="sendCmd()">Chạy</button>
+        </div>
+        <div id="logBox" class="logbox"></div>
+      </div>
+
+      <!-- RIGHT: LIVE REAL-ASSET NSOVTIDOL GAME WINDOW -->
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div style="padding:8px 10px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+            <span id="winDot" class="dot on"></span>
+            <strong id="winTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Cửa sổ Game · #1</strong>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-sm" onclick="api('toggle_dark',{})">Dark Map</button>
+            <button id="winToggleBtn" class="btn btn-sm btn-primary" onclick="toggleWin()">Đóng (Chạy ẩn)</button>
+          </div>
+        </div>
+
+        <div id="canvasWrap">
+          <canvas id="gameCanvas" width="420" height="260"></canvas>
+          <div style="padding:8px 10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div style="display:flex;gap:4px;">
+              <button class="btn btn-sm" onclick="api('control',{action:'left',arg:0})">◀</button>
+              <button class="btn btn-sm" onclick="api('control',{action:'jump',arg:0})">▲ Nhảy</button>
+              <button class="btn btn-sm" onclick="api('control',{action:'right',arg:0})">▶</button>
+              <button class="btn btn-sm btn-primary" onclick="api('control',{action:'skill',arg:0})">Đánh</button>
+              <button class="btn btn-sm" onclick="api('control',{action:'zone',arg:0})">Đổi khu</button>
+            </div>
+            <span id="physReadout" class="mono" style="font-size:11px;color:var(--success);">Tọa độ thật từ Rust Core</span>
+          </div>
+        </div>
+
+        <div id="headlessWrap" class="hidden" style="padding:36px 16px;text-align:center;">
+          <div style="color:var(--success);font-weight:700;margin-bottom:8px;">Đã đóng cửa sổ game — Toàn bộ TK đang chạy ẩn trong Rust Core (GPU 0 FPS)!</div>
+          <div id="headlessInfo" class="mono" style="color:var(--muted);margin-bottom:14px;"></div>
+          <button class="btn btn-primary" onclick="api('set_viewed',{id:lastViewedId})">Mở lại cửa sổ xem game</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CLEAN 2-TAB BOTTOM BAR -->
+    <div class="tabs">
+      <button id="nav-accounts" class="btn btn-primary" onclick="switchTab('accounts')">1. Tài khoản (10)</button>
+      <button id="nav-auto" class="btn" onclick="switchTab('auto')">2. Chức năng Auto</button>
+    </div>
+  </div>
+
+  <!-- Sleep OLED Overlay -->
+  <div id="sleepOverlay" class="sleep-overlay hidden" onclick="toggleSleep(false)">
+    <div class="dot on" style="width:14px;height:14px;"></div>
+    <div style="font-size:15px;font-weight:700;color:#e5e7eb;">Chế độ màn hình tối · Chạy Auto ẩn</div>
+    <div id="sleepText" class="mono"></div>
+    <div class="btn">Chạm bất kỳ đâu để mở sáng</div>
+  </div>
+
+  <script>
+    const SPR = {
+      heads: [[27,36,24,22],[27,0,24,19],[27,81,24,22],[29,124,23,16]],
+      master: [232,55,23,25],
+      bodies: [[167,3,18,16],[167,30,17,12]],
+      legs: [[161,19,24,11],[167,42,20,10],[143,17,18,13]],
+      skillIcons: [[66,120,16,16],[82,152,16,16],[82,120,16,16],[114,120,16,16],[130,120,16,16]],
+      del9: { tails:[[0,0,75,58],[75,0,60,56],[135,0,55,53],[0,58,63,55]], head:[103,54,29,28], body:[135,81,28,20] },
+      del5: { tails:[[0,0,38,40],[38,0,33,41],[70,0,30,40]], head:[85,78,28,26], body:[99,0,42,37] }
+    };
+    const MAP_STYLE = {
+      10: { tile:'t1', bg:0, boss:'del9', bossName:'Cửu Vĩ Hồ', bossX:620, npcX:430 },
+      22: { tile:'t2', bg:2, boss:'del5', bossName:'Ngũ Vĩ Bạch Hồ', bossX:670, npcX:460 },
+      27: { tile:'t2', bg:0, boss:'del9', bossName:'Cửu Vĩ Tinh Anh', bossX:760, npcX:540 },
+      1:  { tile:'t1', bg:0, boss:'del5', bossName:'Ngũ Vĩ Thủ Lĩnh', bossX:560, npcX:350 }
+    };
+
+    const IMGS = {};
+    const MAPS_CACHE = {};
+    let state = null;
+    let lastViewedId = 1;
+    let activeTab = 'accounts';
+
+    ['t1','t2','bg00','bg10','bg20','bg02','bg12','bg22','big0','big3','big4','del9','del5','topbar','mapborder','skill','hpp','mpp','btnlBig0','analog1','analog2'].forEach(k => {
+      const im = new Image(); im.src = `/assets/${k}.png`; IMGS[k] = im;
+    });
+
+    async function ensureMap(mid) {
+      if (MAPS_CACHE[mid]) return MAPS_CACHE[mid];
+      MAPS_CACHE[mid] = { loading: true };
+      try {
+        const res = await fetch(`/api/map/${mid}`);
+        MAPS_CACHE[mid] = await res.json();
+      } catch (e) { delete MAPS_CACHE[mid]; }
+      return MAPS_CACHE[mid];
+    }
+
+    async function api(op, data) {
+      const body = Object.assign({ op }, data || {});
+      await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      await pollState();
+    }
+
+    function switchTab(t) {
+      activeTab = t;
+      document.getElementById('pane-accounts').classList.toggle('hidden', t !== 'accounts');
+      document.getElementById('pane-auto').classList.toggle('hidden', t !== 'auto');
+      document.getElementById('nav-accounts').className = t === 'accounts' ? 'btn btn-primary' : 'btn';
+      document.getElementById('nav-auto').className = t === 'auto' ? 'btn btn-primary' : 'btn';
+    }
+
+    function syncAuto(turnOn) {
+      api('sync_auto', {
+        turn_on: turnOn,
+        hp_min: parseInt(document.getElementById('syncHp').value, 10) || 70,
+        mp_min: parseInt(document.getElementById('syncMp').value, 10) || 50,
+        map_id: parseInt(document.getElementById('syncMap').value, 10) || 10,
+        zone_id: parseInt(document.getElementById('syncZone').value, 10) || 5,
+        atk: document.getElementById('syncAtk').checked,
+        pot: document.getElementById('syncPot').checked,
+        goback: document.getElementById('syncGoback').checked,
+        loot: document.getElementById('syncLoot').checked,
+        sell: document.getElementById('syncSell').checked,
+        pt: document.getElementById('syncPt').checked,
+        buff: document.getElementById('syncBuff').checked,
+        elite: document.getElementById('syncElite').checked,
+        cave: document.getElementById('syncCave').checked,
+        pk: document.getElementById('syncPk').checked,
+        clone: document.getElementById('syncClone').checked,
+        upgrade: document.getElementById('syncUpgrade').checked,
+        reconn: document.getElementById('syncReconn').checked
+      });
+    }
+
+    function toggleWin() {
+      if (state && state.viewed_id) api('set_viewed', { id: 0 });
+      else api('set_viewed', { id: lastViewedId });
+    }
+
+    function toggleSleep(on) {
+      document.getElementById('sleepOverlay').classList.toggle('hidden', !on);
+      if (on) api('set_viewed', { id: 0 });
+    }
+
+    function openBulk() {
+      const text = prompt('Nhập mỗi dòng 1 TK dạng: user|pass|host:port|ver|char', 'acc_moi_11||127.0.0.1:14444|251|Ninja11');
+      if (text) api('bulk_import', { text });
+    }
+
+    function sendCmd() {
+      const el = document.getElementById('cmdInput');
+      if (!el.value.trim()) return;
+      api('cmd', { cmd: el.value.trim() });
+      el.value = '';
+    }
+
+    async function pollState() {
+      try {
+        const res = await fetch('/api/state');
+        state = await res.json();
+        if (state.viewed_id) {
+          lastViewedId = state.viewed_id;
+          const v = state.accounts.find(a => a.id === state.viewed_id);
+          if (v) ensureMap(v.map_id);
+        }
+        renderDOM();
+      } catch (e) {}
+    }
+
+    function renderDOM() {
+      if (!state) return;
+      const total = state.accounts.length;
+      document.getElementById('topSub').textContent =
+        `Online ${state.online_count}/${total} · Auto ${state.auto_count}/${total} · ${state.viewed_id ? `Xem #${state.viewed_id}` : 'GPU 0 FPS (Ẩn)'} · Yên: ${state.total_yen.toLocaleString()}`;
+      document.getElementById('chkAll').checked = state.selected_count === total && total > 0;
+      document.getElementById('selLbl').textContent = `Tích tất cả (${state.selected_count}/${total} TK)`;
+      document.getElementById('nav-accounts').textContent = `1. Tài khoản (${total})`;
+      document.getElementById('btnSyncOn1').textContent = `▶ Bật Auto đồng bộ (${state.selected_count})`;
+      document.getElementById('btnSyncOff1').textContent = `■ Tắt Auto (${state.selected_count})`;
+      document.getElementById('btnSyncOn2').textContent = `▶ Lưu & Bật Auto (${state.selected_count})`;
+      document.getElementById('autoTargetInfo').textContent = `Áp đồng bộ cho ${state.selected_count}/${total} TK đã tích`;
+      document.getElementById('sleepText').textContent = `${state.auto_count}/${total} TK chạy Auto ẩn · Tổng Yên: ${state.total_yen.toLocaleString()}`;
+
+      const hasV = state.viewed_id !== null;
+      document.getElementById('canvasWrap').classList.toggle('hidden', !hasV);
+      document.getElementById('headlessWrap').classList.toggle('hidden', hasV);
+      document.getElementById('winToggleBtn').textContent = hasV ? 'Đóng (Chạy ẩn)' : 'Mở lại';
+      if (hasV) {
+        const cur = state.accounts.find(a => a.id === state.viewed_id);
+        if (cur) {
+          document.getElementById('winTitle').textContent = `#${cur.id} ${cur.char} · ${cur.map_name} K${cur.zone}`;
+          document.getElementById('physReadout').textContent = `(${cur.x},${cur.y}) ${cur.on_ground?'Đất':'Nhảy'} · HP<${cur.hp_min}% MP<${cur.mp_min}%`;
+        }
+      } else {
+        document.getElementById('winTitle').textContent = 'Cửa sổ Game (Đang tắt · 0 FPS)';
+        document.getElementById('headlessInfo').textContent = `${state.auto_count}/${total} TK đang chạy Auto ẩn · Tổng Yên: ${state.total_yen.toLocaleString()}`;
+      }
+
+      document.getElementById('accList').innerHTML = state.accounts.map(a => {
+        const isV = state.viewed_id === a.id;
+        return `
+          <div class="acc-item ${isV?'viewing':''} ${a.selected?'':'dim'}">
+            <label style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer;">
+              <input type="checkbox" ${a.selected?'checked':''} onchange="api('toggle_select',{id:${a.id},checked:this.checked})" />
+              <span class="dot ${a.state==='OFFLINE'?'off':(a.auto?'on':'idle')}"></span>
+              <div style="min-width:0;">
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <strong>#${a.id} ${a.user}</strong>
+                  <span class="mono" style="color:var(--warn);">${a.yen.toLocaleString()}y</span>
+                </div>
+                <div class="mono" style="color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                  ${a.map_name} K${a.zone} (${a.x},${a.y}) · H${a.hp_min}/M${a.mp_min}
+                </div>
+              </div>
+            </label>
+            <div style="display:flex;gap:4px;flex-shrink:0;">
+              <button class="btn btn-sm ${a.auto?'btn-primary':''}" onclick="api('toggle_auto',{id:${a.id}})">${a.auto?'BẬT':'TẮT'}</button>
+              <button class="btn btn-sm ${isV?'btn-primary':''}" onclick="api('set_viewed',{id:${isV?0:a.id}})">${isV?'Ẩn':'Xem'}</button>
+            </div>
+          </div>`;
+      }).join('');
+
+      const lb = document.getElementById('logBox');
+      lb.innerHTML = (state.logs || []).slice(-8).map(l => `<div>${l}</div>`).join('');
+      lb.scrollTop = lb.scrollHeight;
+    }
+
+    function drawOutlined(ctx, txt, x, y, fill, align = 'left', font = 'bold 11px Tahoma, sans-serif') {
+      ctx.font = font; ctx.textAlign = align; ctx.fillStyle = '#000';
+      ctx.fillText(txt, x+1, y+1); ctx.fillText(txt, x-1, y); ctx.fillText(txt, x+1, y); ctx.fillText(txt, x, y-1);
+      ctx.fillStyle = fill; ctx.fillText(txt, x, y); ctx.textAlign = 'left';
+    }
+    function drawFlip(ctx, img, r, dx, dy, flip) {
+      if (!img || !img.complete || !img.width) return;
+      ctx.save();
+      if (flip) { ctx.translate(Math.round(dx+r[2]), Math.round(dy)); ctx.scale(-1,1); ctx.drawImage(img,r[0],r[1],r[2],r[3],0,0,r[2],r[3]); }
+      else ctx.drawImage(img,r[0],r[1],r[2],r[3],Math.round(dx),Math.round(dy),r[2],r[3]);
+      ctx.restore();
+    }
+    function drawNinja(ctx, x, footY, hIdx, bIdx, lIdx, dir, name, col, bob) {
+      const hR = SPR.heads[hIdx % 4], bR = SPR.bodies[bIdx % 2], lR = SPR.legs[lIdx % 3];
+      const flip = dir < 0;
+      ctx.fillStyle = 'rgba(0,0,0,0.38)'; ctx.beginPath(); ctx.ellipse(Math.round(x), Math.round(footY-1), 11, 3.5, 0, 0, Math.PI*2); ctx.fill();
+      drawFlip(ctx, IMGS.big3, lR, x-lR[2]/2, footY-lR[3], flip);
+      drawFlip(ctx, IMGS.big3, bR, x-bR[2]/2, footY-lR[3]-bR[3]+4+bob, flip);
+      drawFlip(ctx, IMGS.big0, hR, x-hR[2]/2, footY-lR[3]-bR[3]-hR[3]+7+bob, flip);
+      drawOutlined(ctx, name, Math.round(x), Math.round(footY-46+bob), col, 'center');
+    }
+
+    function drawFrame() {
+      requestAnimationFrame(drawFrame);
+      if (!state || !state.viewed_id) return;
+      const a = state.accounts.find(x => x.id === state.viewed_id);
+      if (!a) return;
+      const m = MAPS_CACHE[a.map_id];
+      if (!m || !m.g) return;
+      const st = MAP_STYLE[a.map_id] || MAP_STYLE[10];
+      const cv = document.getElementById('gameCanvas'), ctx = cv.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+      const W = cv.width, H = cv.height, t = Date.now();
+      const mapPxW = m.w * 24, mapPxH = m.h * 24;
+      const camX = Math.max(0, Math.min(mapPxW - W, Math.round(a.x - W * 0.48)));
+      const camY = Math.max(0, Math.min(Math.max(0, mapPxH - H), Math.round(a.y - H * 0.72)));
+
+      if (state.dark_map) { ctx.fillStyle = '#090d14'; ctx.fillRect(0, 0, W, H); }
+      else {
+        const g = ctx.createLinearGradient(0,0,0,H); g.addColorStop(0,'#3b95e4'); g.addColorStop(1,'#9fd8ff');
+        ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+        const bgSet = st.bg === 2 ? ['bg02','bg12','bg22'] : ['bg00','bg10','bg20'];
+        [{i:IMGS[bgSet[0]],s:0.12,y:54},{i:IMGS[bgSet[1]],s:0.25,y:104},{i:IMGS[bgSet[2]],s:0.4,y:122}].forEach(l => {
+          if (!l.i || !l.i.complete || !l.i.width) return;
+          const off = -(Math.round(camX*l.s)%l.i.width);
+          for (let bx = off - l.i.width; bx < W + l.i.width; bx += l.i.width) ctx.drawImage(l.i, bx, l.y);
+        });
+      }
+
+      const tileImg = IMGS[st.tile];
+      if (tileImg && tileImg.complete && tileImg.width) {
+        const c0 = Math.max(0, Math.floor(camX/24)), c1 = Math.min(m.w-1, Math.ceil((camX+W)/24));
+        const r0 = Math.max(0, Math.floor(camY/24)), r1 = Math.min(m.h-1, Math.ceil((camY+H)/24));
+        ctx.save(); if (state.dark_map) ctx.globalAlpha = 0.38;
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+          const v = m.g[r*m.w + c];
+          if (v > 0) ctx.drawImage(tileImg, 0, (v-1)*24, 24, 24, c*24-camX, r*24-camY, 24, 24);
+        }
+        ctx.restore();
+      }
+
+      const bob = a.auto ? Math.round(Math.sin(t/130)*1.5) : 0;
+      // Draw other synced accounts on the same map & zone at their REAL Rust physics coordinates!
+      state.accounts.filter(o => o.id !== a.id && o.map_id === a.map_id && o.zone === a.zone).slice(0, 6).forEach(o => {
+        drawNinja(ctx, o.x - camX, o.y - camY + 2, o.head, o.body, o.leg, o.dir, o.char, '#a3e635', o.auto ? bob : 0);
+      });
+      drawNinja(ctx, a.x - camX, a.y - camY + 2, a.head, a.body, a.leg, a.dir, a.char, '#7ef9ff', bob);
+
+      // Real NSO HUD
+      if (IMGS.topbar && IMGS.topbar.complete) {
+        ctx.drawImage(IMGS.topbar, 4, 4);
+        const hr = SPR.heads[a.head % 4];
+        if (IMGS.big0 && IMGS.big0.complete) ctx.drawImage(IMGS.big0, hr[0], hr[1], hr[2], hr[3], 13, 12, 22, 20);
+        ctx.fillStyle = '#d92626'; ctx.fillRect(58, 12, Math.round(74*a.hp/100), 8);
+        ctx.fillStyle = '#2575fc'; ctx.fillRect(58, 26, Math.round(52*a.mp/100), 7);
+        drawOutlined(ctx, `Lv.${a.lv}`, 24, 45, '#ffea70', 'center', 'bold 10px Tahoma, sans-serif');
+      }
+      if (IMGS.mapborder && IMGS.mapborder.complete) {
+        const mx = W-66, my = 4;
+        ctx.fillStyle = 'rgba(18,28,38,0.78)'; ctx.fillRect(mx+3, my+3, 55, 37);
+        ctx.fillStyle = '#4ea860'; ctx.fillRect(mx+5, my+27, 51, 8);
+        ctx.fillStyle = '#ffeb3b'; ctx.fillRect(mx+6+Math.round((a.x/mapPxW)*48), my+24, 4, 4);
+        ctx.drawImage(IMGS.mapborder, mx, my);
+        drawOutlined(ctx, `${a.map_name} K${a.zone}`, W-6, 56, '#fff275', 'right', 'bold 10px Tahoma, sans-serif');
+        drawOutlined(ctx, a.auto ? `AUTO (H${a.hp_min}/M${a.mp_min})` : 'AUTO TẮT', W-6, 68, a.auto?'#7ef9ff':'#ffd166', 'right', 'bold 10px Tahoma, sans-serif');
+      }
+      if (IMGS.skill && IMGS.skill.complete && IMGS.big4 && IMGS.big4.complete) {
+        for (let i = 0; i < 5; i++) {
+          const sx = 148 + i * 28, sy = H - 30;
+          ctx.drawImage(IMGS.skill, sx, sy);
+          const ic = SPR.skillIcons[i];
+          ctx.drawImage(IMGS.big4, ic[0], ic[1], ic[2], ic[3], sx+5, sy+5, 16, 16);
+        }
+        if (IMGS.btnlBig0 && IMGS.btnlBig0.complete) ctx.drawImage(IMGS.btnlBig0, W-60, H-60);
+      }
+    }
+
+    setInterval(pollState, 220);
+    pollState();
+    requestAnimationFrame(drawFrame);
+  </script>
+</body>
+</html>

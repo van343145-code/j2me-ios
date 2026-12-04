@@ -1,0 +1,39 @@
+name: NSOVTIDOLQLTK
+options:
+  bundleIdPrefix: com.nsovtidol
+  deploymentTarget:
+    iOS: "15.0"
+
+targets:
+  NSOVTIDOLQLTK:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Sources
+      - path: Resources/nso_assets
+        type: folder
+        buildPhase: resources
+    info:
+      path: Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nsovtidol.qltk
+        PRODUCT_NAME: NSOVTIDOLQLTK
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.9"
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/NSOCore-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/../core/include"
+        LIBRARY_SEARCH_PATHS:
+          - "$(SRCROOT)/../core/target/aarch64-apple-ios/release"
+        OTHER_LDFLAGS:
+          - "-lnso_core"
+          - "-lresolv"
+        ENABLE_BITCODE: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""

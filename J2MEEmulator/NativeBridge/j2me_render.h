@@ -42,6 +42,13 @@ void j2me_render_set_background(int is_bg);
 /// Query whether the app is currently in background low-CPU render bypass mode.
 int j2me_render_is_background(void);
 
+/// Enable/disable lobby-minimized render bypass (skips offscreen CG draws while GameViewController
+/// is dismissed to the Lobby/Treo 24/7 screen without activating OS background interpreter pacing).
+void j2me_render_set_lobby_minimized(int minimized);
+
+/// Query whether GameViewController is currently minimized to the Lobby screen.
+int j2me_render_is_lobby_minimized(void);
+
 /// Enable/disable multi-slot split-view rendering (when 0, non-focused tabs skip screen CG draws & flushes).
 void j2me_render_set_split_view(int active);
 

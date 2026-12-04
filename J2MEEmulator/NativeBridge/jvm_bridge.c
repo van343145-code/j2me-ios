@@ -127,7 +127,7 @@ int jvm_bridge_get_active_slot_count(void) {
 }
 
 int jvm_bridge_is_jvm_visible(void *jvm_ptr) {
-    if (j2me_render_is_background()) return 0;
+    if (j2me_render_is_background() || j2me_render_is_lobby_minimized()) return 0;
     if (j2me_render_is_split_view_active()) return 1;
     int slot = jvm_bridge_find_jvm_slot(jvm_ptr);
     if (slot < 0) return 1; // Treat still-initializing slot as visible
@@ -823,6 +823,13 @@ long long jvm_bridge_get_used_ram_kb(void) {
     return 0;
 }
 
+#if defined(__APPLE__) || defined(__MACH__)
+static double _cpu_core_divisor(void) {
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    return (cores > 1) ? (double)cores : 1.0;
+}
+#endif
+
 double jvm_bridge_get_cpu_usage_percent(void) {
 #if defined(__APPLE__) || defined(__MACH__)
     thread_act_array_t thread_list = NULL;
@@ -850,8 +857,10 @@ double jvm_bridge_get_cpu_usage_percent(void) {
 
     vm_deallocate(self_task, (vm_offset_t)thread_list, thread_count * sizeof(thread_t));
 
-    // Report on Apple's standard 100% = 1 full CPU core scale so the displayed percentage
-    // matches iOS's EXC_CPU_USAGE watchdog (80% of 1 core over 60s) 1:1 instead of dividing by 6 cores.
+    // Normalize to 0-100% total device CPU scale (dividing by active CPU cores, e.g. 6 cores on iPhone).
+    total_cpu /= _cpu_core_divisor();
+    if (total_cpu > 100.0) total_cpu = 100.0;
+    if (total_cpu < 0.0) total_cpu = 0.0;
     return total_cpu;
 #else
     return 0.0;
@@ -945,6 +954,10 @@ double jvm_bridge_get_slot_cpu_usage_percent(int slot) {
     }
 
     vm_deallocate(self_task, (vm_offset_t)thread_list, thread_count * sizeof(thread_t));
+    // Normalize per-slot CPU to the same 0-100% total device CPU scale so per-tab percentages sum directly to total CPU.
+    slot_cpu /= _cpu_core_divisor();
+    if (slot_cpu > 100.0) slot_cpu = 100.0;
+    if (slot_cpu < 0.0) slot_cpu = 0.0;
     return slot_cpu;
 #else
     (void)slot;

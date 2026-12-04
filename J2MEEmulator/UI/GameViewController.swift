@@ -203,6 +203,7 @@ class GameViewController: UIViewController, UITextFieldDelegate {
     }
 
     var isAppInBackground: Bool = false
+    var isMinimizedToLobby: Bool = false
 
     let emulatorView = EmulatorView()
     private let pipHostView = UIView()
@@ -474,6 +475,7 @@ class GameViewController: UIViewController, UITextFieldDelegate {
             guard let self = self else { return }
             if active {
                 j2me_render_set_background(0)
+                j2me_render_set_lobby_minimized(0)
                 j2me_input_post_repaint()
                 if self.shouldSuspendOnPiPStart {
                     self.shouldSuspendOnPiPStart = false
@@ -486,11 +488,14 @@ class GameViewController: UIViewController, UITextFieldDelegate {
                 }
             } else {
                 self.shouldSuspendOnPiPStart = false
+                j2me_render_set_lobby_minimized(self.isMinimizedToLobby ? 1 : 0)
                 if self.isAppInBackground || self.isOledSleeping {
                     j2me_render_set_background(1)
                 } else {
                     j2me_render_set_background(0)
-                    j2me_input_post_repaint()
+                    if !self.isMinimizedToLobby {
+                        j2me_input_post_repaint()
+                    }
                 }
             }
         }
@@ -542,6 +547,8 @@ class GameViewController: UIViewController, UITextFieldDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isAppInBackground = false
+        isMinimizedToLobby = false
+        j2me_render_set_lobby_minimized(0)
         j2me_render_set_background(0)
         j2me_input_post_repaint()
         if let frame = cachedFrame(for: activeSlot) {
@@ -1570,15 +1577,15 @@ class GameViewController: UIViewController, UITextFieldDelegate {
     }
 
     private func updateSystemStatsLabel() {
-        guard !isAppInBackground && !isOledSleeping else { return }
+        guard !isAppInBackground && !isOledSleeping && !isMinimizedToLobby else { return }
         let usedRamMB = Double(jvm_bridge_get_used_ram_kb()) / 1024.0
         let totalRamGB = Double(ProcessInfo.processInfo.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
-        let cpuPct = min(600.0, max(0.0, jvm_bridge_get_cpu_usage_percent()))
+        let cpuPct = min(100.0, max(0.0, jvm_bridge_get_cpu_usage_percent()))
 
         subtitleLabel.text = String(format: "RAM: %.0f MB / %.0f GB • CPU: %.1f%%", usedRamMB, totalRamGB, cpuPct)
         if cpuPct >= 70.0 {
-            subtitleLabel.textColor = UIColor(red: 0.86, green: 0.15, blue: 0.15, alpha: 1.0) // Critical red (>=70% approaches iOS 80% bg kill)
-        } else if usedRamMB > 500.0 || cpuPct >= 50.0 {
+            subtitleLabel.textColor = UIColor(red: 0.86, green: 0.15, blue: 0.15, alpha: 1.0) // Critical red (>=70% total CPU)
+        } else if usedRamMB > 500.0 || cpuPct >= 35.0 {
             subtitleLabel.textColor = UIColor(red: 0.85, green: 0.35, blue: 0.10, alpha: 1.0) // Warning orange
         } else {
             subtitleLabel.textColor = UIColor(red: 0.18, green: 0.52, blue: 0.28, alpha: 1.0) // Healthy green
@@ -1697,13 +1704,13 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         if !isOledSleeping {
             j2me_render_set_background(0)
         }
-        // Request immediate frame redraw upon unlock without injecting fake touch
+        // Request immediate frame redraw upon unlock without injecting fake touch (only when game screen is visible)
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            if !self.isOledSleeping, let img = self.cachedFrame(for: self.activeSlot) {
+            if !self.isOledSleeping && !self.isMinimizedToLobby, let img = self.cachedFrame(for: self.activeSlot) {
                 self.emulatorView.displayImage(img)
             }
-            if !self.isOledSleeping {
+            if !self.isOledSleeping && !self.isMinimizedToLobby {
                 j2me_input_post_repaint()
             }
         }
@@ -2592,8 +2599,12 @@ class GameViewController: UIViewController, UITextFieldDelegate {
 
     func minimizeToLobby() {
         isAppInBackground = false
+        isMinimizedToLobby = true
         if !emulatorView.isHidden, tabSessions.indices.contains(activeTabIndex) {
             tabSessions[activeTabIndex].screenshot = takeThumbnailSnapshot(for: tabSessions[activeTabIndex].slotIndex)
+        }
+        if !DecadePiPManager.shared.isPiPActiveOrStarting {
+            j2me_render_set_lobby_minimized(1)
         }
         if DecadeBackgroundKeeper.shared.isTreoActive {
             DecadeBackgroundKeeper.shared.startKeepalive()
@@ -2607,6 +2618,8 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         guard !isShuttingDown else { return }
         isUserInitiatedExit = true
         isOledSleeping = false
+        isMinimizedToLobby = false
+        j2me_render_set_lobby_minimized(0)
         restartingSlots.removeAll()
         backButton.isEnabled = false
         autoShutdownTimer?.invalidate()

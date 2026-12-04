@@ -239,7 +239,7 @@ final class Treo247View: UIView {
     }
 
     private static func formatCpu(_ pct: Double) -> String {
-        let clamped = max(0.0, min(600.0, pct))
+        let clamped = max(0.0, min(100.0, pct))
         return String(format: "%.1f%%", clamped).replacingOccurrences(of: ".", with: ",")
     }
 
@@ -253,12 +253,12 @@ final class Treo247View: UIView {
     }
 
     private static func cpuAccentColor(for pct: Double) -> (bar: UIColor, track: UIColor) {
-        if pct >= 70.0 {
+        if pct >= 25.0 {
             return (
                 UIColor(red: 0.863, green: 0.149, blue: 0.149, alpha: 1.0), // #DC2626 red
                 UIColor(red: 0.996, green: 0.886, blue: 0.886, alpha: 1.0)
             )
-        } else if pct >= 40.0 {
+        } else if pct >= 12.0 {
             return (
                 UIColor(red: 0.918, green: 0.345, blue: 0.047, alpha: 1.0), // #EA580C orange
                 UIColor(red: 1.0, green: 0.929, blue: 0.835, alpha: 1.0)
@@ -287,12 +287,12 @@ final class Treo247View: UIView {
 
         let totalRamKB = jvm_bridge_get_used_ram_kb()
         let totalRamMB = max(0.0, Double(totalRamKB) / 1024.0)
-        let totalCpu = max(0.0, min(600.0, jvm_bridge_get_cpu_usage_percent()))
+        let totalCpu = max(0.0, min(100.0, jvm_bridge_get_cpu_usage_percent()))
         summaryRamLabel.text = String(format: "Tổng App RAM: %.0f MB", totalRamMB)
         summaryCpuLabel.text = "Tổng CPU: \(Self.formatCpu(totalCpu))"
         if totalCpu >= 70.0 {
             summaryCpuLabel.textColor = UIColor(red: 0.863, green: 0.149, blue: 0.149, alpha: 1.0)
-        } else if totalCpu >= 50.0 {
+        } else if totalCpu >= 35.0 {
             summaryCpuLabel.textColor = UIColor(red: 0.918, green: 0.345, blue: 0.047, alpha: 1.0)
         } else {
             summaryCpuLabel.textColor = UIColor(red: 0.086, green: 0.639, blue: 0.290, alpha: 1.0)
@@ -330,9 +330,12 @@ final class Treo247View: UIView {
 
         for (idx, session) in gvc.tabSessions.enumerated() {
             let slot = session.slotIndex
-            let isHiddenRender = gvc.isAppInBackground || gvc.isOledSleepingPublic || (idx != gvc.activeTabIndex)
+            let isHiddenRender = gvc.isAppInBackground
+                || gvc.isOledSleepingPublic
+                || (gvc.isMinimizedToLobby && !DecadePiPManager.shared.isPiPActiveOrStarting)
+                || (idx != gvc.activeTabIndex)
             let img = gvc.snapshotImage(for: slot)
-            let slotCpu = max(0.0, min(600.0, jvm_bridge_get_slot_cpu_usage_percent(Int32(slot))))
+            let slotCpu = max(0.0, min(100.0, jvm_bridge_get_slot_cpu_usage_percent(Int32(slot))))
             let slotRamKB = jvm_bridge_get_slot_ram_kb(Int32(slot))
 
             if let refs = cardRefsBySlot[slot], !needsRebuild {
@@ -392,7 +395,7 @@ final class Treo247View: UIView {
         refs.cpuIcon.tintColor = colors.bar
         refs.cpuFill.backgroundColor = colors.bar
         refs.cpuTrack.backgroundColor = colors.track
-        refs.cpuValLbl.textColor = cpuPercent >= 70.0
+        refs.cpuValLbl.textColor = cpuPercent >= 25.0
             ? colors.bar
             : UIColor(red: 0.067, green: 0.094, blue: 0.153, alpha: 1.0)
 
@@ -532,7 +535,7 @@ final class Treo247View: UIView {
         let cpuValLbl = UILabel()
         cpuValLbl.text = Self.formatCpu(cpuPercent)
         cpuValLbl.font = .systemFont(ofSize: 13.5, weight: .bold)
-        cpuValLbl.textColor = cpuPercent >= 70.0
+        cpuValLbl.textColor = cpuPercent >= 25.0
             ? cpuColors.bar
             : UIColor(red: 0.067, green: 0.094, blue: 0.153, alpha: 1.0)
         cpuValLbl.translatesAutoresizingMaskIntoConstraints = false

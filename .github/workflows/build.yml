@@ -99,13 +99,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/heads/master')
         with:
-          tag_name: v1.0.25-jarNO1
-          name: "jarNO1 iOS v1.0.25 (Đo chuẩn RAM & CPU thật riêng từng cửa sổ Treo 24/7)"
+          tag_name: v1.0.26-jarNO1
+          name: "jarNO1 iOS v1.0.26 (Thang đo CPU 0–100% theo tổng số nhân & ngắt render ngầm khi ở Lobby)"
           body: |
-            ## jarNO1 iOS v1.0.25 — Đo chuẩn RAM & CPU thật cho từng cửa sổ Treo 24/7
-            - **Đo CPU thật riêng từng tab (`jvm_bridge_get_slot_cpu_usage_percent`)**: theo dõi trực tiếp Mach thread port của chính các luồng Java, EventLoop và GC thuộc từng slot `MiniJVM`, tính theo chuẩn **100% = 1 nhân CPU** khớp 1:1 với ngưỡng kill ẩn nền `80%/60s` của iOS (bỏ chia 6 nhân và bỏ chia đều giả theo số tab).
-            - **Đo RAM thật riêng từng tab (`jvm_bridge_get_slot_ram_kb`)**: đọc trực tiếp `gc_sum_heap` (Java heap + bitmap CoreGraphics) của riêng từng tab, kết hợp thanh tổng `Tổng App RAM (phys_footprint)` & `Tổng CPU` ngay đầu màn hình `Treo 24/7` kèm cảnh báo màu cam (`>=40%` / `>=50%`) và đỏ (`>=70%`).
-            - **Cập nhật UI `Treo 24/7` mượt tại chỗ & tối ưu pin/CPU**: cập nhật chữ/thanh CPU ngay trên card có sẵn (không xóa tạo lại view mỗi 1.5s), tự dừng timer khi ẩn nền hoặc mở game, tự chạy lại khi quay về lobby, và giữ thumbnail nhẹ (`240px`) không bị đen khi đổi tab hay dọn RAM.
-            - **Giữ nguyên toàn bộ bản vá v1.0.24**: sửa `System.identityHashCode`, race ARM64 MiniJVM, bộ điều tiết CPU ẩn nền `_interpreter_bg_pace`, gỡ deadlock `Display.runEventLoop`/`Canvas.paintLock`, tách input queue riêng từng slot.
+            ## jarNO1 iOS v1.0.26 — Thang đo CPU toàn máy (0–100%) & Ngắt render ngầm ở Lobby
+            - **Chuẩn hóa CPU về thang 0–100% toàn máy (`jvm_bridge.c`, `Treo247View.swift`, `GameViewController.swift`)**: chia đúng theo số nhân CPU online thực tế của máy (`sysconf(_SC_NPROCESSORS_ONLN)`, ví dụ 6 nhân trên iPhone) cho cả **Tổng CPU** và **CPU thật riêng từng cửa sổ** (không chia đều giả theo số tab — tổng CPU các tab vẫn cộng khớp Tổng CPU toàn app).
+            - **Vá lỗi tab đang chọn vẫn bị kẹt `Đang Hiện` và vẽ ngầm khi ở Lobby `Treo 24/7` (`j2me_render.h/.m`, `GameViewController.swift`)**: bổ sung cờ `j2me_render_set_lobby_minimized(1)` khi thu nhỏ về Lobby (trừ khi bật PiP), giúp toàn bộ các tab chuyển đúng sang `Chạy Ngầm`, ngắt render 30–60 FPS ngoài màn hình (giảm mạnh CPU & rác RAM) và tự bật vẽ lại tức thì khi nhấn `Mở Màn Hình`.
+            - **Giữ nguyên toàn bộ bản vá v1.0.24 & v1.0.25**: đo RAM JVM thật riêng từng tab (`gc_sum_heap`), cập nhật thẻ tại chỗ mượt mà, giữ thumbnail nhẹ, sửa `System.identityHashCode`, race ARM64 MiniJVM và bộ điều tiết CPU ẩn nền `_interpreter_bg_pace`.
           files: |
             jarNO1.ipa

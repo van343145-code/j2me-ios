@@ -97,6 +97,7 @@ static volatile int g_render_stopped = 0;
 
 // Background & multi-slot low-CPU render bypass flags
 static _Atomic int g_is_background = 0;
+static _Atomic int g_lobby_minimized = 0;
 static _Atomic int g_split_view_active = 0;
 static _Atomic int g_dynamic_fps_limit = 30; // Default 30 FPS
 
@@ -106,6 +107,14 @@ void j2me_render_set_background(int is_bg) {
 
 int j2me_render_is_background(void) {
     return atomic_load_explicit(&g_is_background, memory_order_acquire);
+}
+
+void j2me_render_set_lobby_minimized(int minimized) {
+    atomic_store_explicit(&g_lobby_minimized, minimized ? 1 : 0, memory_order_release);
+}
+
+int j2me_render_is_lobby_minimized(void) {
+    return atomic_load_explicit(&g_lobby_minimized, memory_order_acquire);
 }
 
 void j2me_render_set_split_view(int active) {
@@ -127,6 +136,9 @@ int j2me_render_get_fps_limit(void) {
 
 static inline int is_slot_visible(int slot) {
     if (atomic_load_explicit(&g_is_background, memory_order_relaxed)) {
+        return 0;
+    }
+    if (atomic_load_explicit(&g_lobby_minimized, memory_order_relaxed)) {
         return 0;
     }
     if (atomic_load_explicit(&g_split_view_active, memory_order_relaxed)) {
@@ -1833,6 +1845,7 @@ void j2me_render_cleanup(void) {
         }
     }
 
+    atomic_store_explicit(&g_lobby_minimized, 0, memory_order_release);
     g_render_stopped = 0; // ready for next game session
     printf("[J2ME Render] Cleanup: %d contexts, %d images released\n", rc_count, img_count);
 }

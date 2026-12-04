@@ -35,6 +35,7 @@ struct _GcCollectorType {
 
     //
     thrd_t garbage_thread;// Garbage collection thread
+    volatile u32 gc_mach_thread_port;
     Hashtable *objs_2_count;
 
     spinlock_t lock;

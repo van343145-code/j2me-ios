@@ -1,10 +1,11 @@
 #include <errno.h>
-#if defined(__APPLE__) || defined(__MACH__)
-#include <malloc/malloc.h>
-#endif
 #include "jvm.h"
 #include "garbage.h"
 #include "jvm_util.h"
+#if defined(__APPLE__) || defined(__MACH__)
+#include <mach/mach.h>
+#include <malloc/malloc.h>
+#endif
 
 s32 _gc_thread_run(void *para);
 
@@ -366,6 +367,13 @@ s32 _gc_thread_run(void *para) {
     GcCollector *collector = (GcCollector *) para;
     MiniJVM *jvm = collector->jvm;
     thrd_detach(thrd_current());
+#if defined(__APPLE__) || defined(__MACH__)
+    {
+        mach_port_t _mp = mach_thread_self();
+        __atomic_store_n(&collector->gc_mach_thread_port, (u32)_mp, __ATOMIC_RELEASE);
+        mach_port_deallocate(mach_task_self(), _mp);
+    }
+#endif
 
     while (1) {
 
@@ -425,6 +433,9 @@ s32 _gc_thread_run(void *para) {
         threadSleep((in_bg || !is_vis) ? 3000 : 1000);
     }
     collector->_garbage_thread_status = GARBAGE_THREAD_DEAD;
+#if defined(__APPLE__) || defined(__MACH__)
+    __atomic_store_n(&collector->gc_mach_thread_port, 0u, __ATOMIC_RELEASE);
+#endif
     thrd_exit(0);
     return 0;
 }

@@ -11,6 +11,9 @@
 #include "jvm_util.h"
 #include "garbage.h"
 #include "jdwp.h"
+#if defined(__APPLE__) || defined(__MACH__)
+#include <mach/mach.h>
+#endif
 
 #if __JVM_OS_ANDROID__
 
@@ -758,6 +761,13 @@ s32 jthread_run(void *para) {
 #endif
     s32 ret = 0;
     runtime->thrd_info->pthread = thrd_current();
+#if defined(__APPLE__) || defined(__MACH__)
+    {
+        mach_port_t _mp = mach_thread_self();
+        __atomic_store_n(&runtime->thrd_info->mach_thread_port, (u32)_mp, __ATOMIC_RELEASE);
+        mach_port_deallocate(mach_task_self(), _mp);
+    }
+#endif
     // CRITICAL on iOS/POSIX: Detach every Java pthread immediately so the OS reclaims its
     // 512 KB stack & Mach thread port upon exit (prevents permanent 512 KB/thread RAM leak!).
     thrd_detach(runtime->thrd_info->pthread);
@@ -805,6 +815,9 @@ s32 jthread_run(void *para) {
 
     utf8_destroy(methodName);
     utf8_destroy(methodType);
+#if defined(__APPLE__) || defined(__MACH__)
+    __atomic_store_n(&runtime->thrd_info->mach_thread_port, 0u, __ATOMIC_RELEASE);
+#endif
 #if _JVM_DEBUG_LOG_LEVEL > 1
     s64 spent = currentTimeMillis() - startAt;
     jvm_printf("[INFO]thread over %llx , return %d , spent : %lld\n", (s64) (intptr_t) jthread, ret, spent);

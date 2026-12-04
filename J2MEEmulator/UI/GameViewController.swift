@@ -200,13 +200,6 @@ class GameViewController: UIViewController, UITextFieldDelegate {
             slotFrames.removeValue(forKey: k)
         }
         slotFrameLock.unlock()
-
-        DispatchQueue.main.async {
-            guard let vc = activeGameViewController else { return }
-            for i in 0..<vc.tabSessions.count where i != vc.activeTabIndex {
-                vc.tabSessions[i].screenshot = nil
-            }
-        }
     }
 
     var isAppInBackground: Bool = false
@@ -953,7 +946,9 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         guard tabSessions.indices.contains(index), tabButtons.indices.contains(index), !isShuttingDown else { return }
 
         if activeTabIndex != index && tabSessions.indices.contains(activeTabIndex) {
-            if !emulatorView.isHidden { tabSessions[activeTabIndex].screenshot = takeSnapshot() }
+            if !emulatorView.isHidden {
+                tabSessions[activeTabIndex].screenshot = takeThumbnailSnapshot(for: tabSessions[activeTabIndex].slotIndex)
+            }
             endTabEditing()
         }
 
@@ -1267,6 +1262,27 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         }
     }
 
+    private func takeThumbnailSnapshot(for slot: Int) -> UIImage? {
+        let source: UIImage?
+        if let cg = cachedFrame(for: slot) {
+            source = UIImage(cgImage: cg)
+        } else {
+            source = takeSnapshot()
+        }
+        guard let img = source, img.size.width > 0 && img.size.height > 0 else { return nil }
+        let maxDim: CGFloat = 240.0
+        let scale = min(1.0, maxDim / max(img.size.width, img.size.height))
+        let target = CGSize(width: max(1, (img.size.width * scale).rounded()),
+                            height: max(1, (img.size.height * scale).rounded()))
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1.0
+        fmt.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: target, format: fmt)
+        return renderer.image { _ in
+            img.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+
     // ============================================================
     // MARK: - Multi-Tab & Split-Screen Actions
     // ============================================================
@@ -1557,10 +1573,12 @@ class GameViewController: UIViewController, UITextFieldDelegate {
         guard !isAppInBackground && !isOledSleeping else { return }
         let usedRamMB = Double(jvm_bridge_get_used_ram_kb()) / 1024.0
         let totalRamGB = Double(ProcessInfo.processInfo.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
-        let cpuPct = min(999.0, max(0.0, jvm_bridge_get_cpu_usage_percent()))
+        let cpuPct = min(600.0, max(0.0, jvm_bridge_get_cpu_usage_percent()))
 
-        subtitleLabel.text = String(format: "RAM: %.0f MB / %.0f GB • CPU: %.0f%%", usedRamMB, totalRamGB, cpuPct)
-        if usedRamMB > 220.0 || cpuPct > 80.0 {
+        subtitleLabel.text = String(format: "RAM: %.0f MB / %.0f GB • CPU: %.1f%%", usedRamMB, totalRamGB, cpuPct)
+        if cpuPct >= 70.0 {
+            subtitleLabel.textColor = UIColor(red: 0.86, green: 0.15, blue: 0.15, alpha: 1.0) // Critical red (>=70% approaches iOS 80% bg kill)
+        } else if usedRamMB > 500.0 || cpuPct >= 50.0 {
             subtitleLabel.textColor = UIColor(red: 0.85, green: 0.35, blue: 0.10, alpha: 1.0) // Warning orange
         } else {
             subtitleLabel.textColor = UIColor(red: 0.18, green: 0.52, blue: 0.28, alpha: 1.0) // Healthy green
@@ -2574,6 +2592,9 @@ class GameViewController: UIViewController, UITextFieldDelegate {
 
     func minimizeToLobby() {
         isAppInBackground = false
+        if !emulatorView.isHidden, tabSessions.indices.contains(activeTabIndex) {
+            tabSessions[activeTabIndex].screenshot = takeThumbnailSnapshot(for: tabSessions[activeTabIndex].slotIndex)
+        }
         if DecadeBackgroundKeeper.shared.isTreoActive {
             DecadeBackgroundKeeper.shared.startKeepalive()
         }

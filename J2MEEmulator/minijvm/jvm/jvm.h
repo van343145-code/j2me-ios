@@ -1405,6 +1405,7 @@ struct _JavaThreadInfo {
     u32 bg_branch_ticks;
     s64 bg_pace_last_ms;
     s64 bg_burst_start_ms;
+    volatile u32 mach_thread_port;
 
     thrd_t pthread;
     //调试器相关字段

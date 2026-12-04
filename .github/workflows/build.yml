@@ -99,14 +99,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/heads/master')
         with:
-          tag_name: v1.0.24-jarNO1
-          name: "jarNO1 iOS v1.0.24 (Vá triệt để lỗi đơ đa tab, mất render, ARM64 MiniJVM & chống iOS kill ẩn nền)"
+          tag_name: v1.0.25-jarNO1
+          name: "jarNO1 iOS v1.0.25 (Đo chuẩn RAM & CPU thật riêng từng cửa sổ Treo 24/7)"
           body: |
-            ## jarNO1 iOS v1.0.24 — Vá triệt để lỗi đơ đa tab, mất render & chống iOS kill khi ẩn nền
-            - **Vá `System.identityHashCode(Object)` (`jni_std.c`)**: sửa lỗi dùng `push_ref` thay vì `push_int` gây trả rác stack trên ARM64, chấm dứt triệt để lỗi vòng lặp vô hạn trong `VTLabelCache` làm đơ tab, ngừng render và treo khóa `paintLock`/`VTRenderSync`.
-            - **Vá race đa luồng MiniJVM trên ARM64 (`interpreter.c`, `jvm.h`, `class.c`, `jvm_util.c`, `jni_io.c`)**: ghi offset trước + atomic acquire/release cho `getfield`/`putfield`/`getstatic`/`putstatic`/`invoke*`, bỏ patch 3-byte không khóa `_optimize_empty_method_call`, khóa an toàn cache `virtual_methods` kèm monomorphic inline cache lock-free, bổ sung GC safepoint cho `ifnull`/`ifnonnull`/`tableswitch`/`lookupswitch`/`jsr`, sửa `jthread_wakeup`/`jthread_interrupt`/`thread_stop_all` tránh hỏng `owner_thread` và AB-BA deadlock.
-            - **Bộ điều tiết CPU ẩn nền ngay tầng Interpreter (`_interpreter_bg_pace` + `jthread_sleep`)**: chặn vòng lặp Java thuần và `Thread.sleep(0)` đốt CPU khi ẩn nền, giữ CPU luôn dưới ngưỡng `EXC_CPU_USAGE` (80%/60s) của iOS khi treo nhiều tab 24/7.
-            - **Gỡ deadlock `Display.runEventLoop` <-> `Canvas.paintLock` & sửa mất dirty clip (`Canvas.java`, `Display.java`)**: giải phóng `CGContext` ẩn bất đồng bộ qua `ReleaseContextEvent`, bảo toàn dirty clip và gọi đúng `flushTrailingRepaintIfNeeded()` khi hiện lại tab.
-            - **Tối ưu & vá NativeBridge đa tab (`j2me_render.m`, `j2me_input.c`, `j2me_ui.m`, `jvm_bridge.c`, Swift UI)**: tách ring-buffer input riêng từng slot, dọn tài nguyên native theo từng tab khi đóng (`j2me_render_cleanup_slot`), giãn grace-period 250ms cho `process_dead_shells`, vá UAF `n_platformRequest`, khóa `g_builder_lock` và đồng bộ trạng thái nền khi khóa màn hình.
+            ## jarNO1 iOS v1.0.25 — Đo chuẩn RAM & CPU thật cho từng cửa sổ Treo 24/7
+            - **Đo CPU thật riêng từng tab (`jvm_bridge_get_slot_cpu_usage_percent`)**: theo dõi trực tiếp Mach thread port của chính các luồng Java, EventLoop và GC thuộc từng slot `MiniJVM`, tính theo chuẩn **100% = 1 nhân CPU** khớp 1:1 với ngưỡng kill ẩn nền `80%/60s` của iOS (bỏ chia 6 nhân và bỏ chia đều giả theo số tab).
+            - **Đo RAM thật riêng từng tab (`jvm_bridge_get_slot_ram_kb`)**: đọc trực tiếp `gc_sum_heap` (Java heap + bitmap CoreGraphics) của riêng từng tab, kết hợp thanh tổng `Tổng App RAM (phys_footprint)` & `Tổng CPU` ngay đầu màn hình `Treo 24/7` kèm cảnh báo màu cam (`>=40%` / `>=50%`) và đỏ (`>=70%`).
+            - **Cập nhật UI `Treo 24/7` mượt tại chỗ & tối ưu pin/CPU**: cập nhật chữ/thanh CPU ngay trên card có sẵn (không xóa tạo lại view mỗi 1.5s), tự dừng timer khi ẩn nền hoặc mở game, tự chạy lại khi quay về lobby, và giữ thumbnail nhẹ (`240px`) không bị đen khi đổi tab hay dọn RAM.
+            - **Giữ nguyên toàn bộ bản vá v1.0.24**: sửa `System.identityHashCode`, race ARM64 MiniJVM, bộ điều tiết CPU ẩn nền `_interpreter_bg_pace`, gỡ deadlock `Display.runEventLoop`/`Canvas.paintLock`, tách input queue riêng từng slot.
           files: |
             jarNO1.ipa

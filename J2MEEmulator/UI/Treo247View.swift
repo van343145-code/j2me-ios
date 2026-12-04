@@ -24,9 +24,54 @@ final class Treo247View: UIView {
     private let topBar = UIView()
     private let treoSwitch = UISwitch()
     private let treoStatusLabel = UILabel()
+    private let summaryBar = UIView()
+    private let summaryRamLabel = UILabel()
+    private let summaryCpuLabel = UILabel()
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
     private let emptyCard = UIView()
+
+    private final class TabCardRefs {
+        let card: UIView
+        let thumbIV: UIImageView
+        let stateIcon: UIImageView
+        let stateLbl: UILabel
+        let subLbl: UILabel
+        let cpuIcon: UIImageView
+        let cpuValLbl: UILabel
+        let cpuTrack: UIView
+        let cpuFill: UIView
+        var cpuFillWidthConstraint: NSLayoutConstraint
+        let ramValLbl: UILabel
+        let openBtn: UIButton
+        let stopBtn: UIButton
+        let restartBtn: UIButton
+        let moreBtn: UIButton
+
+        init(card: UIView, thumbIV: UIImageView, stateIcon: UIImageView, stateLbl: UILabel,
+             subLbl: UILabel, cpuIcon: UIImageView, cpuValLbl: UILabel, cpuTrack: UIView,
+             cpuFill: UIView, cpuFillWidthConstraint: NSLayoutConstraint, ramValLbl: UILabel,
+             openBtn: UIButton, stopBtn: UIButton, restartBtn: UIButton, moreBtn: UIButton) {
+            self.card = card
+            self.thumbIV = thumbIV
+            self.stateIcon = stateIcon
+            self.stateLbl = stateLbl
+            self.subLbl = subLbl
+            self.cpuIcon = cpuIcon
+            self.cpuValLbl = cpuValLbl
+            self.cpuTrack = cpuTrack
+            self.cpuFill = cpuFill
+            self.cpuFillWidthConstraint = cpuFillWidthConstraint
+            self.ramValLbl = ramValLbl
+            self.openBtn = openBtn
+            self.stopBtn = stopBtn
+            self.restartBtn = restartBtn
+            self.moreBtn = moreBtn
+        }
+    }
+
+    private var cardRefsBySlot: [Int: TabCardRefs] = [:]
+    private var renderedSlotOrder: [Int] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -84,6 +129,25 @@ final class Treo247View: UIView {
         treoSwitch.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(treoSwitch)
 
+        // Compact process-wide real RAM (phys_footprint) + real 1-core CPU% banner
+        summaryBar.backgroundColor = .white
+        summaryBar.layer.cornerRadius = 12
+        summaryBar.layer.borderWidth = 1
+        summaryBar.layer.borderColor = UIColor(red: 0.898, green: 0.906, blue: 0.922, alpha: 1.0).cgColor
+        summaryBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(summaryBar)
+
+        summaryRamLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        summaryRamLabel.textColor = UIColor(red: 0.20, green: 0.24, blue: 0.30, alpha: 1.0)
+        summaryRamLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryBar.addSubview(summaryRamLabel)
+
+        summaryCpuLabel.font = .systemFont(ofSize: 12, weight: .bold)
+        summaryCpuLabel.textColor = UIColor(red: 0.086, green: 0.639, blue: 0.290, alpha: 1.0)
+        summaryCpuLabel.textAlignment = .right
+        summaryCpuLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryBar.addSubview(summaryCpuLabel)
+
         scrollView.alwaysBounceVertical = true
         scrollView.showsVerticalScrollIndicator = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -132,7 +196,19 @@ final class Treo247View: UIView {
             ramBtn.trailingAnchor.constraint(equalTo: treoSwitch.leadingAnchor, constant: -8),
             ramBtn.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 10),
+            summaryBar.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
+            summaryBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            summaryBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            summaryBar.heightAnchor.constraint(equalToConstant: 34),
+
+            summaryRamLabel.leadingAnchor.constraint(equalTo: summaryBar.leadingAnchor, constant: 12),
+            summaryRamLabel.centerYAnchor.constraint(equalTo: summaryBar.centerYAnchor),
+
+            summaryCpuLabel.trailingAnchor.constraint(equalTo: summaryBar.trailingAnchor, constant: -12),
+            summaryCpuLabel.centerYAnchor.constraint(equalTo: summaryBar.centerYAnchor),
+            summaryCpuLabel.leadingAnchor.constraint(greaterThanOrEqualTo: summaryRamLabel.trailingAnchor, constant: 8),
+
+            scrollView.topAnchor.constraint(equalTo: summaryBar.bottomAnchor, constant: 8),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -162,6 +238,38 @@ final class Treo247View: UIView {
         onCleanRam?()
     }
 
+    private static func formatCpu(_ pct: Double) -> String {
+        let clamped = max(0.0, min(600.0, pct))
+        return String(format: "%.1f%%", clamped).replacingOccurrences(of: ".", with: ",")
+    }
+
+    private static func formatRam(kb: Int64) -> String {
+        if kb <= 0 { return "…" }
+        let mb = Double(kb) / 1024.0
+        if mb < 100.0 {
+            return String(format: "%.1f MB", mb).replacingOccurrences(of: ".", with: ",")
+        }
+        return String(format: "%.0f MB", mb)
+    }
+
+    private static func cpuAccentColor(for pct: Double) -> (bar: UIColor, track: UIColor) {
+        if pct >= 70.0 {
+            return (
+                UIColor(red: 0.863, green: 0.149, blue: 0.149, alpha: 1.0), // #DC2626 red
+                UIColor(red: 0.996, green: 0.886, blue: 0.886, alpha: 1.0)
+            )
+        } else if pct >= 40.0 {
+            return (
+                UIColor(red: 0.918, green: 0.345, blue: 0.047, alpha: 1.0), // #EA580C orange
+                UIColor(red: 1.0, green: 0.929, blue: 0.835, alpha: 1.0)
+            )
+        }
+        return (
+            UIColor(red: 0.086, green: 0.639, blue: 0.290, alpha: 1.0), // #16A34A green
+            UIColor(red: 0.86, green: 0.96, blue: 0.89, alpha: 1.0)
+        )
+    }
+
     func reloadData() {
         let keeper = DecadeBackgroundKeeper.shared
         let isTreo = keeper.isTreoActive
@@ -177,14 +285,30 @@ final class Treo247View: UIView {
             treoStatusLabel.textColor = UIColor(red: 0.420, green: 0.447, blue: 0.502, alpha: 1.0)
         }
 
-        for v in contentStack.arrangedSubviews {
-            contentStack.removeArrangedSubview(v)
-            v.removeFromSuperview()
+        let totalRamKB = jvm_bridge_get_used_ram_kb()
+        let totalRamMB = max(0.0, Double(totalRamKB) / 1024.0)
+        let totalCpu = max(0.0, min(600.0, jvm_bridge_get_cpu_usage_percent()))
+        summaryRamLabel.text = String(format: "Tổng App RAM: %.0f MB", totalRamMB)
+        summaryCpuLabel.text = "Tổng CPU: \(Self.formatCpu(totalCpu))"
+        if totalCpu >= 70.0 {
+            summaryCpuLabel.textColor = UIColor(red: 0.863, green: 0.149, blue: 0.149, alpha: 1.0)
+        } else if totalCpu >= 50.0 {
+            summaryCpuLabel.textColor = UIColor(red: 0.918, green: 0.345, blue: 0.047, alpha: 1.0)
+        } else {
+            summaryCpuLabel.textColor = UIColor(red: 0.086, green: 0.639, blue: 0.290, alpha: 1.0)
         }
 
         guard let gvc = GameViewController.currentActiveGameVC,
               !gvc.isShuttingDown,
               !gvc.tabSessions.isEmpty else {
+            if !renderedSlotOrder.isEmpty {
+                for v in contentStack.arrangedSubviews {
+                    contentStack.removeArrangedSubview(v)
+                    v.removeFromSuperview()
+                }
+                cardRefsBySlot.removeAll()
+                renderedSlotOrder.removeAll()
+            }
             emptyCard.isHidden = false
             scrollView.isHidden = true
             return
@@ -193,28 +317,97 @@ final class Treo247View: UIView {
         emptyCard.isHidden = true
         scrollView.isHidden = false
 
-        let totalRamMB = max(1, Int((Double(jvm_bridge_get_used_ram_kb()) / 1024.0).rounded()))
-        let cpuTotal = max(0.0, min(100.0, jvm_bridge_get_cpu_usage_percent()))
-        let tabCount = max(1, gvc.tabSessions.count)
-        let perTabCpu = cpuTotal / Double(tabCount)
-        let perTabRam = max(1, totalRamMB / tabCount)
+        let newSlotOrder = gvc.tabSessions.map { $0.slotIndex }
+        let needsRebuild = (newSlotOrder != renderedSlotOrder)
+        if needsRebuild {
+            for v in contentStack.arrangedSubviews {
+                contentStack.removeArrangedSubview(v)
+                v.removeFromSuperview()
+            }
+            cardRefsBySlot.removeAll()
+            renderedSlotOrder = newSlotOrder
+        }
 
         for (idx, session) in gvc.tabSessions.enumerated() {
-            let isSleeping = gvc.isAppInBackground || gvc.isOledSleepingPublic || (idx != gvc.activeTabIndex)
-            let img = gvc.snapshotImage(for: session.slotIndex)
-            let card = makeTabCard(
-                index: idx,
-                slot: session.slotIndex,
-                appName: session.appName,
-                width: session.width,
-                height: session.height,
-                screenshot: img,
-                isSleeping: isSleeping,
-                cpuPercent: perTabCpu,
-                ramMB: perTabRam
-            )
-            contentStack.addArrangedSubview(card)
+            let slot = session.slotIndex
+            let isHiddenRender = gvc.isAppInBackground || gvc.isOledSleepingPublic || (idx != gvc.activeTabIndex)
+            let img = gvc.snapshotImage(for: slot)
+            let slotCpu = max(0.0, min(600.0, jvm_bridge_get_slot_cpu_usage_percent(Int32(slot))))
+            let slotRamKB = jvm_bridge_get_slot_ram_kb(Int32(slot))
+
+            if let refs = cardRefsBySlot[slot], !needsRebuild {
+                updateTabCard(
+                    refs: refs,
+                    index: idx,
+                    appName: session.appName,
+                    width: session.width,
+                    height: session.height,
+                    screenshot: img,
+                    isHiddenRender: isHiddenRender,
+                    cpuPercent: slotCpu,
+                    ramKB: slotRamKB
+                )
+            } else {
+                let refs = makeTabCard(
+                    index: idx,
+                    slot: slot,
+                    appName: session.appName,
+                    width: session.width,
+                    height: session.height,
+                    screenshot: img,
+                    isHiddenRender: isHiddenRender,
+                    cpuPercent: slotCpu,
+                    ramKB: slotRamKB
+                )
+                cardRefsBySlot[slot] = refs
+                contentStack.addArrangedSubview(refs.card)
+            }
         }
+    }
+
+    private func updateTabCard(
+        refs: TabCardRefs,
+        index: Int,
+        appName: String,
+        width: Int,
+        height: Int,
+        screenshot: UIImage?,
+        isHiddenRender: Bool,
+        cpuPercent: Double,
+        ramKB: Int64
+    ) {
+        if let screenshot = screenshot {
+            refs.thumbIV.image = screenshot
+        }
+        refs.stateIcon.image = UIImage(systemName: isHiddenRender ? "moon.fill" : "circle.fill")
+        refs.stateIcon.tintColor = isHiddenRender
+            ? UIColor(red: 0.38, green: 0.78, blue: 0.98, alpha: 1.0)
+            : UIColor(red: 0.20, green: 0.83, blue: 0.45, alpha: 1.0)
+        refs.stateLbl.text = isHiddenRender ? "Chạy Ngầm" : "Đang Hiện"
+        refs.subLbl.text = "\(appName) • \(width)×\(height)"
+        refs.cpuValLbl.text = Self.formatCpu(cpuPercent)
+        refs.ramValLbl.text = Self.formatRam(kb: ramKB)
+
+        let colors = Self.cpuAccentColor(for: cpuPercent)
+        refs.cpuIcon.tintColor = colors.bar
+        refs.cpuFill.backgroundColor = colors.bar
+        refs.cpuTrack.backgroundColor = colors.track
+        refs.cpuValLbl.textColor = cpuPercent >= 70.0
+            ? colors.bar
+            : UIColor(red: 0.067, green: 0.094, blue: 0.153, alpha: 1.0)
+
+        let ratio = CGFloat(max(0.03, min(1.0, cpuPercent / 100.0)))
+        if abs(refs.cpuFillWidthConstraint.multiplier - ratio) > 0.01 {
+            refs.cpuFillWidthConstraint.isActive = false
+            let next = refs.cpuFill.widthAnchor.constraint(equalTo: refs.cpuTrack.widthAnchor, multiplier: ratio)
+            next.isActive = true
+            refs.cpuFillWidthConstraint = next
+        }
+
+        refs.openBtn.tag = index
+        refs.stopBtn.tag = index
+        refs.restartBtn.tag = index
+        refs.moreBtn.tag = index
     }
 
     private func makeTabCard(
@@ -224,10 +417,10 @@ final class Treo247View: UIView {
         width: Int,
         height: Int,
         screenshot: UIImage?,
-        isSleeping: Bool,
+        isHiddenRender: Bool,
         cpuPercent: Double,
-        ramMB: Int
-    ) -> UIView {
+        ramKB: Int64
+    ) -> TabCardRefs {
         let card = UIView()
         card.backgroundColor = .white
         card.layer.cornerRadius = 18
@@ -258,16 +451,16 @@ final class Treo247View: UIView {
         statePill.translatesAutoresizingMaskIntoConstraints = false
         thumbContainer.addSubview(statePill)
 
-        let stateIcon = UIImageView(image: UIImage(systemName: isSleeping ? "moon.fill" : "circle.fill"))
-        stateIcon.tintColor = isSleeping
-            ? UIColor(red: 0.82, green: 0.84, blue: 0.88, alpha: 1.0)
+        let stateIcon = UIImageView(image: UIImage(systemName: isHiddenRender ? "moon.fill" : "circle.fill"))
+        stateIcon.tintColor = isHiddenRender
+            ? UIColor(red: 0.38, green: 0.78, blue: 0.98, alpha: 1.0)
             : UIColor(red: 0.20, green: 0.83, blue: 0.45, alpha: 1.0)
         stateIcon.contentMode = .scaleAspectFit
         stateIcon.translatesAutoresizingMaskIntoConstraints = false
         statePill.addSubview(stateIcon)
 
         let stateLbl = UILabel()
-        stateLbl.text = isSleeping ? "Đang Ngủ" : "Đang Chạy"
+        stateLbl.text = isHiddenRender ? "Chạy Ngầm" : "Đang Hiện"
         stateLbl.font = .systemFont(ofSize: 10.5, weight: .semibold)
         stateLbl.textColor = .white
         stateLbl.translatesAutoresizingMaskIntoConstraints = false
@@ -321,8 +514,10 @@ final class Treo247View: UIView {
         cpuBox.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(cpuBox)
 
+        let cpuColors = Self.cpuAccentColor(for: cpuPercent)
+
         let cpuIcon = UIImageView(image: UIImage(systemName: "cpu"))
-        cpuIcon.tintColor = UIColor(red: 0.086, green: 0.639, blue: 0.290, alpha: 1.0)
+        cpuIcon.tintColor = cpuColors.bar
         cpuIcon.contentMode = .scaleAspectFit
         cpuIcon.translatesAutoresizingMaskIntoConstraints = false
         cpuBox.addSubview(cpuIcon)
@@ -335,20 +530,22 @@ final class Treo247View: UIView {
         cpuBox.addSubview(cpuTitleLbl)
 
         let cpuValLbl = UILabel()
-        cpuValLbl.text = String(format: "%.1f%%", cpuPercent).replacingOccurrences(of: ".", with: ",")
+        cpuValLbl.text = Self.formatCpu(cpuPercent)
         cpuValLbl.font = .systemFont(ofSize: 13.5, weight: .bold)
-        cpuValLbl.textColor = UIColor(red: 0.067, green: 0.094, blue: 0.153, alpha: 1.0)
+        cpuValLbl.textColor = cpuPercent >= 70.0
+            ? cpuColors.bar
+            : UIColor(red: 0.067, green: 0.094, blue: 0.153, alpha: 1.0)
         cpuValLbl.translatesAutoresizingMaskIntoConstraints = false
         cpuBox.addSubview(cpuValLbl)
 
         let cpuTrack = UIView()
-        cpuTrack.backgroundColor = UIColor(red: 0.86, green: 0.96, blue: 0.89, alpha: 1.0)
+        cpuTrack.backgroundColor = cpuColors.track
         cpuTrack.layer.cornerRadius = 1.5
         cpuTrack.translatesAutoresizingMaskIntoConstraints = false
         cpuBox.addSubview(cpuTrack)
 
         let cpuFill = UIView()
-        cpuFill.backgroundColor = UIColor(red: 0.086, green: 0.639, blue: 0.290, alpha: 1.0)
+        cpuFill.backgroundColor = cpuColors.bar
         cpuFill.layer.cornerRadius = 1.5
         cpuFill.translatesAutoresizingMaskIntoConstraints = false
         cpuTrack.addSubview(cpuFill)
@@ -369,14 +566,14 @@ final class Treo247View: UIView {
         ramBox.addSubview(ramIcon)
 
         let ramTitleLbl = UILabel()
-        ramTitleLbl.text = "RAM"
+        ramTitleLbl.text = "RAM (JVM)"
         ramTitleLbl.font = .systemFont(ofSize: 12.5, weight: .medium)
         ramTitleLbl.textColor = UIColor(red: 0.25, green: 0.29, blue: 0.35, alpha: 1.0)
         ramTitleLbl.translatesAutoresizingMaskIntoConstraints = false
         ramBox.addSubview(ramTitleLbl)
 
         let ramValLbl = UILabel()
-        ramValLbl.text = "\(ramMB) MB"
+        ramValLbl.text = Self.formatRam(kb: ramKB)
         ramValLbl.font = .systemFont(ofSize: 13.5, weight: .bold)
         ramValLbl.textColor = UIColor(red: 0.067, green: 0.094, blue: 0.153, alpha: 1.0)
         ramValLbl.translatesAutoresizingMaskIntoConstraints = false
@@ -415,7 +612,8 @@ final class Treo247View: UIView {
         btnRow.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(btnRow)
 
-        let ratio = max(0.04, min(1.0, cpuPercent / 100.0))
+        let ratio = CGFloat(max(0.03, min(1.0, cpuPercent / 100.0)))
+        let cpuFillWidthConstraint = cpuFill.widthAnchor.constraint(equalTo: cpuTrack.widthAnchor, multiplier: ratio)
 
         NSLayoutConstraint.activate([
             thumbContainer.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
@@ -485,7 +683,7 @@ final class Treo247View: UIView {
             cpuFill.leadingAnchor.constraint(equalTo: cpuTrack.leadingAnchor),
             cpuFill.topAnchor.constraint(equalTo: cpuTrack.topAnchor),
             cpuFill.bottomAnchor.constraint(equalTo: cpuTrack.bottomAnchor),
-            cpuFill.widthAnchor.constraint(equalTo: cpuTrack.widthAnchor, multiplier: CGFloat(ratio)),
+            cpuFillWidthConstraint,
 
             ramBox.topAnchor.constraint(equalTo: cpuBox.bottomAnchor, constant: 8),
             ramBox.leadingAnchor.constraint(equalTo: tabTitleLbl.leadingAnchor),
@@ -511,7 +709,23 @@ final class Treo247View: UIView {
             btnRow.heightAnchor.constraint(equalToConstant: 38),
         ])
 
-        return card
+        return TabCardRefs(
+            card: card,
+            thumbIV: thumbIV,
+            stateIcon: stateIcon,
+            stateLbl: stateLbl,
+            subLbl: subLbl,
+            cpuIcon: cpuIcon,
+            cpuValLbl: cpuValLbl,
+            cpuTrack: cpuTrack,
+            cpuFill: cpuFill,
+            cpuFillWidthConstraint: cpuFillWidthConstraint,
+            ramValLbl: ramValLbl,
+            openBtn: openBtn,
+            stopBtn: stopBtn,
+            restartBtn: restartBtn,
+            moreBtn: moreBtn
+        )
     }
 
     private func makePillButton(title: String, icon: String, bgColor: UIColor, fgColor: UIColor, tag: Int, action: Selector) -> UIButton {

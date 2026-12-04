@@ -54,6 +54,7 @@ typedef struct {
     void *retiring_jvm;
     int initializing;
     int executing;
+    u32 main_mach_port;
     atomic_int stop_requested;
     atomic_int is_running;
     char jar_path[1024];
@@ -287,6 +288,13 @@ int jvm_bridge_run_midlet_slot(int slot, const char *midlet_jar_path) {
         return -1;
     }
     g_slots[slot].executing = 1;
+#if defined(__APPLE__) || defined(__MACH__)
+    {
+        mach_port_t _mp = mach_thread_self();
+        g_slots[slot].main_mach_port = (u32)_mp;
+        mach_port_deallocate(mach_task_self(), _mp);
+    }
+#endif
     pthread_mutex_unlock(&g_slots_lock);
 
     printf("[JVM Bridge] Slot %d executing MIDlet from: %s\n", slot, midlet_jar_path);
@@ -298,6 +306,7 @@ int jvm_bridge_run_midlet_slot(int slot, const char *midlet_jar_path) {
     arraylist_destroy(java_para);
 
     pthread_mutex_lock(&g_slots_lock);
+    g_slots[slot].main_mach_port = 0;
     g_slots[slot].executing = 0;
     atomic_store(&g_slots[slot].is_running, 0);
     pthread_mutex_unlock(&g_slots_lock);
@@ -841,12 +850,104 @@ double jvm_bridge_get_cpu_usage_percent(void) {
 
     vm_deallocate(self_task, (vm_offset_t)thread_list, thread_count * sizeof(thread_t));
 
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
-    if (cores > 1) {
-        total_cpu /= (double)cores;
-    }
+    // Report on Apple's standard 100% = 1 full CPU core scale so the displayed percentage
+    // matches iOS's EXC_CPU_USAGE watchdog (80% of 1 core over 60s) 1:1 instead of dividing by 6 cores.
     return total_cpu;
 #else
+    return 0.0;
+#endif
+}
+
+long long jvm_bridge_get_slot_ram_kb(int slot) {
+    if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return 0;
+    s64 heap_bytes = 0;
+    pthread_mutex_lock(&g_slots_lock);
+    MiniJVM *jvm = g_slots[slot].jvm;
+    if (jvm && jvm->collector) {
+        heap_bytes = gc_sum_heap(jvm->collector);
+    }
+    pthread_mutex_unlock(&g_slots_lock);
+    if (heap_bytes <= 0) return 0;
+    return (long long)((heap_bytes + 1023) / 1024);
+}
+
+#if defined(__APPLE__) || defined(__MACH__)
+static void _append_unique_port(u32 *ports, int *count, int max_ports, u32 port) {
+    if (port == 0 || *count >= max_ports) return;
+    for (int i = 0; i < *count; i++) {
+        if (ports[i] == port) return;
+    }
+    ports[(*count)++] = port;
+}
+#endif
+
+double jvm_bridge_get_slot_cpu_usage_percent(int slot) {
+#if defined(__APPLE__) || defined(__MACH__)
+    if (slot < 0 || slot >= JVM_BRIDGE_MAX_SLOTS) return 0.0;
+
+    u32 slot_ports[128];
+    int port_count = 0;
+
+    pthread_mutex_lock(&g_slots_lock);
+    MiniJVM *jvm = g_slots[slot].jvm;
+    if (jvm) {
+        _append_unique_port(slot_ports, &port_count, 128, g_slots[slot].main_mach_port);
+        if (jvm->thread_list) {
+            spin_lock(&jvm->thread_list->spinlock);
+            for (s32 i = 0; i < jvm->thread_list->length; i++) {
+                Runtime *r = (Runtime *)arraylist_get_value_unsafe(jvm->thread_list, i);
+                if (r && r->thrd_info && r->thrd_info->thread_status != THREAD_STATUS_ZOMBIE) {
+                    u32 p = __atomic_load_n(&r->thrd_info->mach_thread_port, __ATOMIC_ACQUIRE);
+                    _append_unique_port(slot_ports, &port_count, 128, p);
+                }
+            }
+            spin_unlock(&jvm->thread_list->spinlock);
+        }
+        if (jvm->collector && jvm->collector->_garbage_thread_status != GARBAGE_THREAD_DEAD) {
+            u32 gp = __atomic_load_n(&jvm->collector->gc_mach_thread_port, __ATOMIC_ACQUIRE);
+            _append_unique_port(slot_ports, &port_count, 128, gp);
+        }
+    }
+    pthread_mutex_unlock(&g_slots_lock);
+
+    if (port_count == 0) return 0.0;
+
+    thread_act_array_t thread_list = NULL;
+    mach_msg_type_number_t thread_count = 0;
+    task_t self_task = mach_task_self();
+    kern_return_t kr = task_threads(self_task, &thread_list, &thread_count);
+    if (kr != KERN_SUCCESS || !thread_list) {
+        return 0.0;
+    }
+
+    double slot_cpu = 0.0;
+    for (mach_msg_type_number_t i = 0; i < thread_count; i++) {
+        u32 cur_port = (u32)thread_list[i];
+        int match = 0;
+        for (int j = 0; j < port_count; j++) {
+            if (slot_ports[j] == cur_port) {
+                match = 1;
+                break;
+            }
+        }
+        if (match) {
+            thread_info_data_t thinfo;
+            mach_msg_type_number_t thread_info_count = THREAD_INFO_MAX;
+            kr = thread_info(thread_list[i], THREAD_BASIC_INFO, (thread_info_t)thinfo, &thread_info_count);
+            if (kr == KERN_SUCCESS) {
+                thread_basic_info_t basic_info = (thread_basic_info_t)thinfo;
+                if (!(basic_info->flags & TH_FLAGS_IDLE)) {
+                    slot_cpu += (double)basic_info->cpu_usage / (double)TH_USAGE_SCALE * 100.0;
+                }
+            }
+        }
+        mach_port_deallocate(self_task, thread_list[i]);
+    }
+
+    vm_deallocate(self_task, (vm_offset_t)thread_list, thread_count * sizeof(thread_t));
+    return slot_cpu;
+#else
+    (void)slot;
     return 0.0;
 #endif
 }

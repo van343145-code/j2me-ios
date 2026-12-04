@@ -71,18 +71,56 @@ class AppsListViewController: UIViewController,
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshStatus),
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidBecomeActive),
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidEnterBackground),
+                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshStatus),
                                                name: NSNotification.Name("DecadeGameRunningStateChanged"), object: nil)
+        startPanelRefreshTimerIfNeeded()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopPanelRefreshTimer()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        stopPanelRefreshTimer()
+        NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSNotification.Name("DecadeGameRunningStateChanged"), object: nil)
+    }
+
+    @objc private func handleAppDidBecomeActive() {
+        refreshStatus()
+        startPanelRefreshTimerIfNeeded()
+    }
+
+    @objc private func handleAppDidEnterBackground() {
+        stopPanelRefreshTimer()
+    }
+
+    private func stopPanelRefreshTimer() {
         panelRefreshTimer?.invalidate()
         panelRefreshTimer = nil
-        NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
-        NotificationCenter.default.removeObserver(self, name: NSNotification.Name("DecadeGameRunningStateChanged"), object: nil)
+    }
+
+    private func startPanelRefreshTimerIfNeeded() {
+        stopPanelRefreshTimer()
+        guard view.window != nil, UIApplication.shared.applicationState == .active else { return }
+        if activeMainTab == 1 {
+            panelRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                guard let self = self, UIApplication.shared.applicationState == .active else { return }
+                self.treo247View.reloadData()
+            }
+        } else if activeMainTab == 2 {
+            panelRefreshTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+                guard let self = self, UIApplication.shared.applicationState == .active else { return }
+                self.runningGamesView.reloadData()
+            }
+        }
     }
 
     // ============================================================
@@ -502,19 +540,13 @@ class AppsListViewController: UIViewController,
 
         setNeedsStatusBarAppearanceUpdate()
 
-        panelRefreshTimer?.invalidate()
-        panelRefreshTimer = nil
+        stopPanelRefreshTimer()
         if tab == 1 {
             treo247View.reloadData()
-            panelRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-                self?.treo247View.reloadData()
-            }
         } else if tab == 2 {
             runningGamesView.reloadData()
-            panelRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-                self?.runningGamesView.reloadData()
-            }
         }
+        startPanelRefreshTimerIfNeeded()
     }
 
     @objc private func tabKhoGameTapped() {

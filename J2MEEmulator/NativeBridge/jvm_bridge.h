@@ -133,6 +133,8 @@ int jvm_bridge_is_stop_requested(void);
 void jvm_bridge_clean_ram(void);
 long long jvm_bridge_get_used_ram_kb(void);
 double jvm_bridge_get_cpu_usage_percent(void);
+long long jvm_bridge_get_slot_ram_kb(int slot);
+double jvm_bridge_get_slot_cpu_usage_percent(int slot);
 void jvm_bridge_record_wait_diag(const char *caller_cls, const char *caller_method, long long waitms, int wret, int save_count, int reason_code);
 void jvm_bridge_copy_wait_diag(char *out_buf, int out_len);
 

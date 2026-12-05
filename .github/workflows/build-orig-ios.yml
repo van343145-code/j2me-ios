@@ -16,30 +16,46 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup .NET 9 SDK
+      - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
-      - name: Install .NET iOS Workload
+      - name: Install .NET 10 iOS Workload
         run: dotnet workload install ios
 
-      - name: Verify Xcode
-        run: xcodebuild -version
+      - name: Verify Xcode and SDK
+        run: |
+          xcodebuild -version
+          dotnet --info | head -n 20
 
-      - name: Build NinjaSchooliOS (net9.0-ios ios-arm64 AOT)
+      - name: Build NinjaSchooliOS (net10.0-ios ios-arm64 AOT)
         run: |
           dotnet build NSO.iOS/NSO.iOS.csproj \
             -c Release \
-            -f net9.0-ios \
+            -f net10.0-ios \
             -r ios-arm64 \
             -p:EnableCodeSigning=false \
             -p:CodesignRequireProvisioningProfile=false \
-            -p:ArchiveOnBuild=false
+            -p:ArchiveOnBuild=false \
+            --verbosity normal 2>&1 | tee build_ios.log
+          test ${PIPESTATUS[0]} -eq 0
 
-      - name: Ad-Hoc Sign and Package Unsigned/Ad-Hoc .ipa
+      - name: Surface Build Errors
+        if: failure()
         run: |
-          APP_PATH=$(find NSO.iOS/bin/Release/net9.0-ios -maxdepth 3 -name "*.app" -type d | head -n 1)
+          grep -iE "error [A-Z]{2,}[0-9]+|error:" build_ios.log | tail -n 25 | while IFS= read -r line; do echo "::error::$line"; done
+
+      - name: Upload Build Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-ios-log
+          path: build_ios.log
+
+      - name: Ad-Hoc Sign and Package .ipa
+        run: |
+          APP_PATH=$(find NSO.iOS/bin/Release/net10.0-ios -maxdepth 4 -name "*.app" -type d | head -n 1)
           echo "Built app: $APP_PATH"
           test -d "$APP_PATH"
           mkdir -p dist/Payload
@@ -66,5 +82,5 @@ jobs:
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NinjaSchool-iOS-Original.ipa \
             --prerelease \
-            --title "Ninja School iOS Original v1.0.0 (.ipa) — All 164 Official TeaMobi iOS C# Files Running Natively on .NET 9 iOS + 552 4x HD Assets + 0 FPS Hide-UI" \
-            --notes "Bản test chạy trực tiếp TOÀN BỘ 164 file mã nguồn C# của bản Ninja School iOS gốc TeaMobi (GameCanvas, GameScr, LoginScr, SelectServerScr, SelectCharScr, CreateCharScr, TileMap, Char, Mob, Npc, Effect, DataSkillEff, Arrow, Paint, mFont, Menu, Dialog, Chat, GamePad, Controller, Service, Session_ME) biên dịch thẳng sang ARM64 native bằng .NET 9 iOS + CoreGraphics + trọn bộ 552 tài nguyên 4x Retina HD (8.30 MB) + 12 máy chủ TeaMobi thật + nút [Ẩn UI · 0 FPS] tắt hẳn CADisplayLink về 0 FPS GPU trong khi luồng game 30Hz, TCP socket và Silent Audio giữ nền vẫn hoạt động 100%."
+            --title "Ninja School iOS Original v1.0.0 (.ipa) — All 164 Official TeaMobi iOS C# Files Running Natively on .NET 10 iOS + 552 4x HD Assets + 0 FPS Hide-UI" \
+            --notes "Bản test chạy trực tiếp TOÀN BỘ 164 file mã nguồn C# của bản Ninja School iOS gốc TeaMobi (GameCanvas, GameScr, LoginScr, SelectServerScr, SelectCharScr, CreateCharScr, TileMap, Char, Mob, Npc, Effect, DataSkillEff, Arrow, Paint, mFont, Menu, Dialog, Chat, GamePad, Controller, Service, Session_ME) biên dịch thẳng sang ARM64 native bằng .NET 10 iOS + CoreGraphics + trọn bộ 552 tài nguyên 4x Retina HD (8.30 MB) + 12 máy chủ TeaMobi thật + nút [Ẩn UI · 0 FPS] tắt hẳn CADisplayLink về 0 FPS GPU trong khi luồng game 30Hz, TCP socket và Silent Audio giữ nền vẫn hoạt động 100%."

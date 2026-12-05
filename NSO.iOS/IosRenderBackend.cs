@@ -16,7 +16,7 @@ namespace NsoIosApp
         private readonly Func<UIViewController> _vcProvider;
 
         private readonly Dictionary<string, NsoNativeTexture> _texCache = new();
-        private readonly Dictionary<string, CGImage> _sheetCache = new();
+        private readonly Dictionary<string, UIImage> _sheetUiCache = new();
         private readonly Dictionary<string, CGImage> _cropCache = new();
         private readonly Dictionary<string, UIFont> _fontCache = new();
 
@@ -85,16 +85,16 @@ namespace NsoIosApp
 
         private CGImage LoadSheet(string relPath)
         {
-            if (_sheetCache.TryGetValue(relPath, out var cached)) return cached;
+            if (_sheetUiCache.TryGetValue(relPath, out var cachedUi)) return cachedUi.CGImage;
             string full = Path.Combine(_resRoot, relPath.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(full)) return null;
-            using var ui = UIImage.FromFile(full);
-            var cg = ui?.CGImage;
-            if (cg != null)
+            var ui = UIImage.FromFile(full);
+            if (ui?.CGImage != null)
             {
-                _sheetCache[relPath] = cg;
+                _sheetUiCache[relPath] = ui;
+                return ui.CGImage;
             }
-            return cg;
+            return null;
         }
 
         private static unsafe CGImage ScaleCgImage(CGImage src, int targetW, int targetH)

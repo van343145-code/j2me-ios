@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework Condition="'$(NsoCoreTfm)' != ''">$(NsoCoreTfm)</TargetFramework>
-    <TargetFramework Condition="'$(NsoCoreTfm)' == ''">net9.0</TargetFramework>
+    <TargetFramework Condition="'$(NsoCoreTfm)' == ''">net10.0</TargetFramework>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>

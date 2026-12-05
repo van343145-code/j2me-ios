@@ -156,7 +156,7 @@ namespace NsoIosApp
         {
             int z = idx1Based - 1;
             if (z < 0) return null;
-            int targetMini = TileMap.miniSize * mGraphics.zoomLevel; // 2 * 4 = 8
+            int targetMini = global::TileMap.miniSize * global::mGraphics.zoomLevel; // 2 * 4 = 8
             var cg = LoadSheet($"t/mini_{tid}.png");
             if (cg != null && cg.Width > 0)
             {
@@ -356,7 +356,7 @@ namespace NsoIosApp
                 var shAttrs = new UIStringAttributes
                 {
                     Font = font,
-                    ForegroundColor = UIColor.FromRGBA(0f, 0f, 0f, 0.78f * a),
+                    ForegroundColor = UIColor.FromRGBA((nfloat)0f, (nfloat)0f, (nfloat)0f, (nfloat)(0.78f * a)),
                     ParagraphStyle = para
                 };
                 ns.DrawString(new CGRect(rect.X + 2, rect.Y + 2, rect.Width, rect.Height), shAttrs);
@@ -365,7 +365,7 @@ namespace NsoIosApp
             var attrs = new UIStringAttributes
             {
                 Font = font,
-                ForegroundColor = UIColor.FromRGBA(r, g, b, a),
+                ForegroundColor = UIColor.FromRGBA((nfloat)r, (nfloat)g, (nfloat)b, (nfloat)a),
                 ParagraphStyle = para
             };
             ns.DrawString(rect, attrs);

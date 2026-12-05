@@ -138,9 +138,9 @@ namespace NsoIosApp
             NsoHost.Backend = _backend;
 
             // Default Vietnamese language on first launch so it goes straight to SelectServerScr -> LoginScr!
-            if (LanguageScr.loadLanguageID() < 0)
+            if (global::LanguageScr.loadLanguageID() < 0)
             {
-                LanguageScr.saveLanguageID(0);
+                global::LanguageScr.saveLanguageID(0);
             }
 
             global::Main.BootNative();
@@ -151,12 +151,12 @@ namespace NsoIosApp
             // Compact floating top-center [Ẩn UI · 0 FPS] toggle button
             _hideUiButton = UIButton.FromType(UIButtonType.System);
             _hideUiButton.SetTitle("Ẩn UI · 0 FPS", UIControlState.Normal);
-            _hideUiButton.SetTitleColor(UIColor.FromRGB(255, 232, 86), UIControlState.Normal);
+            _hideUiButton.SetTitleColor(UIColor.FromRGB((byte)255, (byte)232, (byte)86), UIControlState.Normal);
             _hideUiButton.TitleLabel.Font = UIFont.BoldSystemFontOfSize(11);
-            _hideUiButton.BackgroundColor = UIColor.FromRGBA(60, 20, 0, 215);
+            _hideUiButton.BackgroundColor = UIColor.FromRGBA((byte)60, (byte)20, (byte)0, (byte)215);
             _hideUiButton.Layer.CornerRadius = 6;
             _hideUiButton.Layer.BorderWidth = 1;
-            _hideUiButton.Layer.BorderColor = UIColor.FromRGB(214, 168, 96).CGColor;
+            _hideUiButton.Layer.BorderColor = UIColor.FromRGB((byte)214, (byte)168, (byte)96).CGColor;
             _hideUiButton.TouchUpInside += (_, _) => SetHideGameUI(true);
             View.AddSubview(_hideUiButton);
 
@@ -200,7 +200,7 @@ namespace NsoIosApp
             var title = new UILabel
             {
                 Text = "ĐÃ ẨN UI XEM GAME · 0 FPS GPU",
-                TextColor = UIColor.FromRGB(255, 232, 86),
+                TextColor = UIColor.FromRGB((byte)255, (byte)232, (byte)86),
                 Font = UIFont.BoldSystemFontOfSize(16),
                 TextAlignment = UITextAlignment.Center
             };
@@ -209,19 +209,19 @@ namespace NsoIosApp
             {
                 Text = "Game vẫn đang chạy ngầm bình thường...",
                 TextColor = UIColor.White,
-                Font = UIFont.MonospacedSystemFontOfSize(12.5f, UIFontWeight.Medium),
+                Font = UIFont.FromName("Menlo-Regular", 12.5f) ?? UIFont.SystemFontOfSize(12.5f),
                 Lines = 0,
                 TextAlignment = UITextAlignment.Center
             };
 
             var resumeBtn = UIButton.FromType(UIButtonType.System);
             resumeBtn.SetTitle("   Hiện lại UI Game   ", UIControlState.Normal);
-            resumeBtn.SetTitleColor(UIColor.FromRGB(255, 232, 86), UIControlState.Normal);
+            resumeBtn.SetTitleColor(UIColor.FromRGB((byte)255, (byte)232, (byte)86), UIControlState.Normal);
             resumeBtn.TitleLabel.Font = UIFont.BoldSystemFontOfSize(15);
-            resumeBtn.BackgroundColor = UIColor.FromRGB(146, 50, 0);
+            resumeBtn.BackgroundColor = UIColor.FromRGB((byte)146, (byte)50, (byte)0);
             resumeBtn.Layer.CornerRadius = 8;
             resumeBtn.Layer.BorderWidth = 1.5f;
-            resumeBtn.Layer.BorderColor = UIColor.FromRGB(255, 207, 80).CGColor;
+            resumeBtn.Layer.BorderColor = UIColor.FromRGB((byte)255, (byte)207, (byte)80).CGColor;
             resumeBtn.ContentEdgeInsets = new UIEdgeInsets(10, 20, 10, 20);
             resumeBtn.TouchUpInside += (_, _) => SetHideGameUI(false);
 
@@ -266,12 +266,12 @@ namespace NsoIosApp
             if (_oledInfoLabel == null) return;
             try
             {
-                bool connected = Session_ME.gI().isConnected();
-                string srv = !string.IsNullOrEmpty(GameMidlet.IP) ? $"{GameMidlet.IP}:{GameMidlet.PORT}" : "Chưa chọn";
-                string scr = GameCanvas.currentScreen?.GetType().Name ?? "Loading";
-                var me = Char.getMyChar();
+                bool connected = global::Session_ME.gI().isConnected();
+                string srv = !string.IsNullOrEmpty(global::GameMidlet.IP) ? $"{global::GameMidlet.IP}:{global::GameMidlet.PORT}" : "Chưa chọn";
+                string scr = global::GameCanvas.currentScreen?.GetType().Name ?? "Loading";
+                var me = global::Char.getMyChar();
                 string charLine = (me != null && !string.IsNullOrEmpty(me.cName))
-                    ? $"Nhân vật: {me.cName} (Lv.{me.clevel})  |  HP: {me.cHP}/{me.cMaxHP}  MP: {me.cMP}/{me.cMaxMP}\nMap: {TileMap.mapName} [{TileMap.mapID}] · Khu {TileMap.zoneID} · XY: ({me.cx}, {me.cy})"
+                    ? $"Nhân vật: {me.cName} (Lv.{me.clevel})  |  HP: {me.cHP}/{me.cMaxHP}  MP: {me.cMP}/{me.cMaxMP}\nMap: {global::TileMap.mapName} [{global::TileMap.mapID}] · Khu {global::TileMap.zoneID} · XY: ({me.cx}, {me.cy})"
                     : $"Màn hình hiện tại: {scr}";
                 _oledInfoLabel.Text =
                     $"TCP Socket: {(connected ? "ĐANG HOẠT ĐỘNG" : "CHỜ KẾT NỐI")}  ({srv})\n" +

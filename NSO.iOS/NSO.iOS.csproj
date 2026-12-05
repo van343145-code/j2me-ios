@@ -18,6 +18,7 @@
     <EnableCodeSigning>false</EnableCodeSigning>
     <CodesignRequireProvisioningProfile>false</CodesignRequireProvisioningProfile>
     <BuildIpa>false</BuildIpa>
+    <OptimizePNGs>false</OptimizePNGs>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,7 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <BundleResource Remove="Resources/nso_res/**" />
-    <BundleResource Include="Resources/nso_res/**" Link="nso_res/%(RecursiveDir)%(Filename)%(Extension)" />
+    <BundleResource Remove="Resources/**" />
+    <BundleResource Include="Resources/nso_res/**" LogicalName="nso_res/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

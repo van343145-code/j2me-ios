@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-ios-orig-ipa:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,8 +24,40 @@ jobs:
       - name: Install .NET 10 iOS Workload
         run: dotnet workload install ios
 
-      - name: Verify Xcode and SDK
+      - name: Select Matching Xcode for .NET 10 iOS
         run: |
+          echo "=== Installed Xcode bundles ==="
+          ls -d /Applications/Xcode*.app || true
+          for app in /Applications/Xcode*.app; do
+            ver=$("$app/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null | head -n 1 || true)
+            echo "  $app -> $ver"
+          done
+
+          # Detect exact Xcode version required by Microsoft.iOS.Sdk
+          PROPS=$(find "${DOTNET_ROOT:-/nonexistent}/packs" /usr/local/share/dotnet/packs "$HOME/.dotnet/packs" -name "Xamarin.iOS.Sdk.Versions.props" 2>/dev/null | head -n 1 || true)
+          REQ_XCODE=""
+          if [ -n "$PROPS" ] && [ -f "$PROPS" ]; then
+            REQ_XCODE=$(grep -oE '<_XcodeVersion>[^<]+</_XcodeVersion>|<XcodeVersion>[^<]+</XcodeVersion>' "$PROPS" | sed -E 's/<[^>]+>//g' | head -n 1 || true)
+          fi
+          echo "Microsoft.iOS.Sdk required Xcode: ${REQ_XCODE:-unknown}"
+
+          TARGET_APP=""
+          if [ -n "$REQ_XCODE" ]; then
+            REQ_MM=$(echo "$REQ_XCODE" | cut -d. -f1-2)
+            for app in /Applications/Xcode*.app; do
+              ver=$("$app/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null | head -n 1 | awk '{print $2}' || true)
+              if [[ "$ver" == "$REQ_XCODE"* ]] || [[ "$ver" == "$REQ_MM"* ]]; then
+                TARGET_APP="$app"
+              fi
+            done
+          fi
+          if [ -z "$TARGET_APP" ]; then
+            TARGET_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -n "$TARGET_APP" ]; then
+            echo "Selecting Xcode: $TARGET_APP"
+            sudo xcode-select -s "$TARGET_APP/Contents/Developer"
+          fi
           xcodebuild -version
           dotnet --info | head -n 20
 
@@ -37,6 +69,7 @@ jobs:
             -r ios-arm64 \
             -p:EnableCodeSigning=false \
             -p:CodesignRequireProvisioningProfile=false \
+            -p:RequireCodeSigning=false \
             -p:ArchiveOnBuild=false \
             --verbosity normal 2>&1 | tee build_ios.log
           test ${PIPESTATUS[0]} -eq 0
@@ -44,7 +77,11 @@ jobs:
       - name: Surface Build Errors
         if: failure()
         run: |
-          grep -iE "error [A-Z]{2,}[0-9]+|error:" build_ios.log | tail -n 25 | while IFS= read -r line; do echo "::error::$line"; done
+          XVER=$(xcodebuild -version | tr '\n' ' ')
+          echo "::error::Xcode active: $XVER"
+          grep -iE "error[[:space:]]*:|error[[:space:]]+[A-Z]+[0-9]+|MSB[0-9]+|MT[0-9]+|CS[0-9]+|failed with exit code" build_ios.log | tail -n 25 | while IFS= read -r line; do echo "::error::$line"; done
+          echo "::error::--- TAIL 12 LINES ---"
+          tail -n 12 build_ios.log | while IFS= read -r line; do echo "::error::$line"; done
 
       - name: Upload Build Log on Failure
         if: failure()
@@ -53,11 +90,15 @@ jobs:
           name: build-ios-log
           path: build_ios.log
 
-      - name: Ad-Hoc Sign and Package .ipa
+      - name: Verify Bundled Assets and Ad-Hoc Sign .ipa
         run: |
           APP_PATH=$(find NSO.iOS/bin/Release/net10.0-ios -maxdepth 4 -name "*.app" -type d | head -n 1)
           echo "Built app: $APP_PATH"
           test -d "$APP_PATH"
+          echo "Bundled nso_res count: $(find "$APP_PATH/nso_res" -type f | wc -l)"
+          test -f "$APP_PATH/nso_res/hd/tt.png"
+          test -f "$APP_PATH/nso_res/t/1a.png"
+          test -f "$APP_PATH/nso_res/maps/10"
           mkdir -p dist/Payload
           cp -R "$APP_PATH" dist/Payload/
           APP_NAME=$(basename "$APP_PATH")

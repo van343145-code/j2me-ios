@@ -13,8 +13,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <MtouchLink>None</MtouchLink>
-    <PublishTrimmed>false</PublishTrimmed>
+    <MtouchLink>SdkOnly</MtouchLink>
     <EnableCodeSigning>false</EnableCodeSigning>
     <CodesignRequireProvisioningProfile>false</CodesignRequireProvisioningProfile>
     <BuildIpa>false</BuildIpa>

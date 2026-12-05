@@ -80,6 +80,10 @@ pub struct ItemTemplate {
 #[derive(Debug, Default)]
 pub struct GameDataDb {
     pub cache_dir: PathBuf,
+    pub v_data: Option<u8>,
+    pub v_map: Option<u8>,
+    pub v_skill: Option<u8>,
+    pub v_item: Option<u8>,
     pub small_imgs: Vec<SmallImgRect>,
     pub parts: Vec<PartDef>,
     pub map_names: Vec<String>,
@@ -112,6 +116,13 @@ impl GameDataDb {
         db
     }
 
+    pub fn has_all_versions(&self, vd: u8, vm: u8, vs: u8, vi: u8) -> bool {
+        self.v_data == Some(vd)
+            && self.v_map == Some(vm)
+            && self.v_skill == Some(vs)
+            && self.v_item == Some(vi)
+    }
+
     /// Parses CMD_NOT_MAP (-28) sub -122 (`Class_at.a(DataInputStream)`).
     /// Payload starts with sub-byte (-122), followed by vData byte, then 5 length-prefixed blobs:
     /// nj_arrow, nj_effect, nj_image, nj_part, nj_skill.
@@ -119,7 +130,9 @@ impl GameDataDb {
         if payload.len() < 6 { return; }
         let start = if payload[0] as i8 == -122 { 1 } else { 0 };
         let mut r = NsoReader::new(&payload[start..]);
-        let _vdata = r.read_i8();
+        if let Some(vd) = r.read_u8() {
+            self.v_data = Some(vd);
+        }
 
         // Class_hz.a(DataInputStream) reads 4-byte int length + byte[len]
         let _nj_arrow = read_blob(&mut r);
@@ -189,7 +202,9 @@ impl GameDataDb {
         if payload.len() < 4 { return; }
         let start = if payload[0] as i8 == -121 { 1 } else { 0 };
         let mut r = NsoReader::new(&payload[start..]);
-        let _vmap = r.read_i8();
+        if let Some(vm) = r.read_u8() {
+            self.v_map = Some(vm);
+        }
 
         // 1. All Map Names
         if let Some(mcount) = r.read_u8() {
@@ -253,7 +268,9 @@ impl GameDataDb {
         if payload.len() < 4 { return; }
         let start = if payload[0] as i8 == -120 { 1 } else { 0 };
         let mut r = NsoReader::new(&payload[start..]);
-        let _vskill = r.read_i8();
+        if let Some(vs) = r.read_u8() {
+            self.v_skill = Some(vs);
+        }
 
         let opt_cnt = r.read_u8().unwrap_or(0) as usize;
         for _ in 0..opt_cnt {
@@ -311,7 +328,9 @@ impl GameDataDb {
         if payload.len() < 4 { return; }
         let start = if payload[0] as i8 == -119 { 1 } else { 0 };
         let mut r = NsoReader::new(&payload[start..]);
-        let _vitem = r.read_i8();
+        if let Some(vi) = r.read_u8() {
+            self.v_item = Some(vi);
+        }
 
         let opt_cnt = r.read_u8().unwrap_or(0) as usize;
         for _ in 0..opt_cnt {

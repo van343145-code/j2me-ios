@@ -1,4 +1,5 @@
-//! Live multi-threaded NSO TCP session worker with 20Hz smooth physics,
+//! Live multi-threaded NSO TCP session worker with 100% byte-faithful Teamobi/NSOVTIDOL login,
+//! exact -32 extended framing, -28/-101 CLIENT_OK handshake, 30Hz Class_kd physics,
 //! real vData/vMap/vSkill/vItem parsing, dynamic SmallImage fetching, and Auto Reconnect.
 
 use std::sync::{Arc, Mutex};
@@ -7,10 +8,28 @@ use std::time::{Duration, Instant};
 
 use crate::bot::BotState;
 use crate::host::HostRuntime;
-use crate::net::NsoTcpClient;
+use crate::net::{NsoMessage, NsoTcpClient};
 use crate::protocol::*;
 use crate::shared::{FLAG_RECONNECT, ProtocolVersion};
 use crate::world::{FloatText, NpcDialogState, OtherPlayer, OutgoingAction, SessionPhase, VisualFx, ZoneEntry};
+
+#[derive(Default)]
+struct DataSyncState {
+    expected: Option<(u8, u8, u8, u8)>,
+    pending_mask: u8, // bit 0=data, 1=map, 2=skill, 3=item
+    sent_client_ok: bool,
+}
+
+fn make_numeric_random_token(account_id: u32) -> String {
+    let mut seed: u64 = (account_id as u64).wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let mut out = String::with_capacity(12);
+    for _ in 0..12 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let digit = ((seed >> 33) % 10) as u8;
+        out.push((b'0' + digit) as char);
+    }
+    out
+}
 
 pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_id: u64) {
     thread::spawn(move || {
@@ -57,7 +76,7 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                             w.phase = SessionPhase::Auth;
                             w.ping_ms = ping;
                             w.status_text = format!("Đã mã hóa XOR ({}ms) · Đang đăng nhập...", ping);
-                            w.push_log(format!("[XOR] Handshake -27 OK ({}ms) · Login v{}", ping, acc.version.short_code()));
+                            w.push_log(format!("[XOR] Handshake -27 OK ({}ms) · Login v{} (type={})", ping, acc.version.short_code(), srv.server_type));
                         }
                     }
                     c
@@ -91,10 +110,18 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                 }
             };
 
-            let token = format!("nsovt_ios_{}_{}", acc.id, gen_id);
+            // Exact Class_hj.a() sequence: CLIENT_INFO (-29/-125) then LOGIN (-29/-127) with 12-digit numeric random token!
+            let token = make_numeric_random_token(acc.id);
             let _ = client.send(&build_client_info(acc.version));
             let _ = client.send(&build_login(&acc.user, &acc.pass, acc.version, &token, srv.server_type));
+            if let Ok(mut h) = host.lock() {
+                if let Some(w) = h.worlds.get_mut(&account_id) {
+                    w.packets_tx += 2;
+                    w.push_log(format!("[TX] CLIENT_INFO + LOGIN user='{}' ver={}", acc.user, acc.version.version_string()));
+                }
+            }
 
+            let mut sync_state = DataSyncState::default();
             let mut bot = BotState::default();
             let mut last_phys_tick = Instant::now();
             let mut last_bot_tick = Instant::now();
@@ -112,8 +139,8 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                         .unwrap_or((false, Default::default(), 10));
                     let map = h.maps.get_or_default(map_id);
 
-                    // 20Hz smooth local terrain movement & interactive controls
-                    if last_phys_tick.elapsed() >= Duration::from_millis(50) {
+                    // 30Hz (33ms) exact Class_kd.java Ninja terrain physics & smooth movement!
+                    if last_phys_tick.elapsed() >= Duration::from_millis(33) {
                         last_phys_tick = Instant::now();
                         if let Some(w) = h.worlds.get_mut(&account_id) {
                             let phys_acts = w.step_local_physics(&map);
@@ -124,7 +151,6 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                     // 10Hz real BotRunner + visual decay
                     if last_bot_tick.elapsed() >= Duration::from_millis(100) {
                         last_bot_tick = Instant::now();
-                        // Split borrow cleanly: read gamedata while mutating world
                         let host_ref = &mut *h;
                         let db = &host_ref.gamedata;
                         if let Some(w) = host_ref.worlds.get_mut(&account_id) {
@@ -220,15 +246,19 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                 }
 
                 let mut read_any = false;
-                for _ in 0..16 {
+                for _ in 0..24 {
                     match client.try_recv() {
                         Ok(Some(msg)) => {
                             read_any = true;
                             let followups = handle_incoming_packet(
-                                &host, account_id, acc.version, &acc.char_name, &data_root, msg.cmd, &msg.payload,
+                                &host, account_id, acc.version, &acc.char_name, &data_root,
+                                &mut sync_state, msg.cmd, &msg.payload,
                             );
                             for fmsg in followups {
                                 let _ = client.send(&fmsg);
+                                if let Ok(mut h) = host.lock() {
+                                    if let Some(w) = h.worlds.get_mut(&account_id) { w.packets_tx += 1; }
+                                }
                             }
                         }
                         Ok(None) => break,
@@ -265,11 +295,29 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                 }
 
                 if !read_any {
-                    thread::sleep(Duration::from_millis(16));
+                    thread::sleep(Duration::from_millis(10));
                 }
             }
         }
     });
+}
+
+fn maybe_finish_data_sync(sync: &mut DataSyncState, h: &mut HostRuntime, account_id: u32, replies: &mut Vec<NsoMessage>) {
+    if sync.sent_client_ok {
+        return;
+    }
+    let all_done = sync.pending_mask == 0
+        || sync.expected.map(|(vd, vm, vs, vi)| h.gamedata.has_all_versions(vd, vm, vs, vi)).unwrap_or(false);
+    if all_done {
+        sync.sent_client_ok = true;
+        // CRITICAL: Exact Class_hj.aa() = CMD_NOT_MAP (-28) sub -101 (CLIENT_OK)!
+        // Without this packet, the NSO server NEVER sends CharList (-28/-126)!
+        replies.push(build_client_ok());
+        if let Some(w) = h.worlds.get_mut(&account_id) {
+            w.status_text = "Đã đồng bộ dữ liệu · Đang nhận danh sách nhân vật...".into();
+            w.push_log("[TX] Gửi CLIENT_OK (-28/-101) -> chờ danh sách nhân vật!".into());
+        }
+    }
 }
 
 fn handle_incoming_packet(
@@ -278,80 +326,163 @@ fn handle_incoming_packet(
     version: ProtocolVersion,
     preferred_char: &str,
     data_root: &std::path::Path,
+    sync: &mut DataSyncState,
     cmd: i8,
     payload: &[u8],
-) -> Vec<crate::net::NsoMessage> {
+) -> Vec<NsoMessage> {
     let mut replies = Vec::new();
     let Ok(mut h) = host.lock() else { return replies };
     let mut global_note: Option<String> = None;
+    // Exact Class_cn.i(): V217 (ed=1) and V251 (ed=2) both use 16-bit mob template IDs; only V188 (ed=0) uses 8-bit!
+    let is_new_proto = version != ProtocolVersion::V188;
 
-    // Parse shared GameData packets (-28 / -122, -121, -120, -119) into HostRuntime.gamedata!
+    // 1. Handle shared GameData packets (-28 / -123, -122, -121, -120, -119) -> triggers CLIENT_OK (-28/-101)!
     if cmd == CMD_NOT_MAP {
         let sub = payload.first().copied().unwrap_or(0) as i8;
         match sub {
+            SUB_DATA_VERSIONS => {
+                let vd = payload.get(1).copied().unwrap_or(0);
+                let vm = payload.get(2).copied().unwrap_or(0);
+                let vs = payload.get(3).copied().unwrap_or(0);
+                let vi = payload.get(4).copied().unwrap_or(0);
+                sync.expected = Some((vd, vm, vs, vi));
+                sync.pending_mask = 0;
+                sync.sent_client_ok = false;
+
+                if h.gamedata.v_data != Some(vd) || h.gamedata.small_imgs.is_empty() {
+                    sync.pending_mask |= 1 << 0;
+                    replies.push(build_request_data(SUB_UPDATE_DATA));
+                }
+                if h.gamedata.v_map != Some(vm) || h.gamedata.map_names.is_empty() {
+                    sync.pending_mask |= 1 << 1;
+                    replies.push(build_request_data(SUB_UPDATE_MAP));
+                }
+                if h.gamedata.v_skill != Some(vs) || h.gamedata.skills_by_id.is_empty() {
+                    sync.pending_mask |= 1 << 2;
+                    replies.push(build_request_data(SUB_UPDATE_SKILL));
+                }
+                if h.gamedata.v_item != Some(vi) || h.gamedata.item_templates.is_empty() {
+                    sync.pending_mask |= 1 << 3;
+                    replies.push(build_request_data(SUB_UPDATE_ITEM));
+                }
+
+                if let Some(w) = h.worlds.get_mut(&account_id) {
+                    w.packets_rx += 1;
+                    w.status_text = if sync.pending_mask == 0 {
+                        "Đã có cache dữ liệu · Đang tải nhân vật...".into()
+                    } else {
+                        "Đang tải vData/vMap/vSkill/vItem từ Server...".into()
+                    };
+                    w.push_log(format!(
+                        "[DATA] Server versions: d={} m={} s={} i={} (need mask={:#04b})",
+                        vd, vm, vs, vi, sync.pending_mask
+                    ));
+                }
+                maybe_finish_data_sync(sync, &mut h, account_id, &mut replies);
+                return replies;
+            }
             SUB_UPDATE_DATA => {
                 h.gamedata.parse_vdata_packet(payload);
                 let _ = std::fs::write(data_root.join("cache").join("data").join("sub_-122.bin"), payload);
-                let msg = format!("[DATA] Đã nạp {} SmallImage + {} Part thật từ Server!", h.gamedata.small_imgs.len(), h.gamedata.parts.len());
-                if let Some(w) = h.worlds.get_mut(&account_id) { w.push_log(msg.clone()); }
+                sync.pending_mask &= !(1 << 0);
+                let msg = format!("[DATA] Nạp {} SmallImg + {} Part thật!", h.gamedata.small_imgs.len(), h.gamedata.parts.len());
+                if let Some(w) = h.worlds.get_mut(&account_id) { w.packets_rx += 1; w.push_log(msg.clone()); }
                 h.push_global_log(msg);
+                maybe_finish_data_sync(sync, &mut h, account_id, &mut replies);
                 return replies;
             }
             SUB_UPDATE_MAP => {
-                h.gamedata.parse_vmap_packet(payload, version == ProtocolVersion::V251);
+                h.gamedata.parse_vmap_packet(payload, is_new_proto);
                 let _ = std::fs::write(data_root.join("cache").join("data").join("sub_-121.bin"), payload);
-                let msg = format!("[DATA] Đã nạp {} Map + {} NPC + {} Quái thật!", h.gamedata.map_names.len(), h.gamedata.npc_templates.len(), h.gamedata.mob_templates.len());
-                if let Some(w) = h.worlds.get_mut(&account_id) { w.push_log(msg.clone()); }
+                sync.pending_mask &= !(1 << 1);
+                let msg = format!("[DATA] Nạp {} Map + {} NPC + {} Quái thật!", h.gamedata.map_names.len(), h.gamedata.npc_templates.len(), h.gamedata.mob_templates.len());
+                if let Some(w) = h.worlds.get_mut(&account_id) { w.packets_rx += 1; w.push_log(msg.clone()); }
                 h.push_global_log(msg);
+                maybe_finish_data_sync(sync, &mut h, account_id, &mut replies);
                 return replies;
             }
             SUB_UPDATE_SKILL => {
                 h.gamedata.parse_vskill_packet(payload);
                 let _ = std::fs::write(data_root.join("cache").join("data").join("sub_-120.bin"), payload);
-                let msg = format!("[DATA] Đã nạp {} Skill thật từ Server!", h.gamedata.skills_by_id.len());
-                if let Some(w) = h.worlds.get_mut(&account_id) { w.push_log(msg.clone()); }
+                sync.pending_mask &= !(1 << 2);
+                let msg = format!("[DATA] Nạp {} Skill thật!", h.gamedata.skills_by_id.len());
+                if let Some(w) = h.worlds.get_mut(&account_id) { w.packets_rx += 1; w.push_log(msg.clone()); }
                 h.push_global_log(msg);
+                maybe_finish_data_sync(sync, &mut h, account_id, &mut replies);
                 return replies;
             }
             SUB_UPDATE_ITEM => {
                 h.gamedata.parse_vitem_packet(payload);
                 let _ = std::fs::write(data_root.join("cache").join("data").join("sub_-119.bin"), payload);
-                let msg = format!("[DATA] Đã nạp {} Vật phẩm thật từ Server!", h.gamedata.item_templates.len());
-                if let Some(w) = h.worlds.get_mut(&account_id) { w.push_log(msg.clone()); }
+                sync.pending_mask &= !(1 << 3);
+                let msg = format!("[DATA] Nạp {} Vật phẩm thật!", h.gamedata.item_templates.len());
+                if let Some(w) = h.worlds.get_mut(&account_id) { w.packets_rx += 1; w.push_log(msg.clone()); }
                 h.push_global_log(msg);
+                maybe_finish_data_sync(sync, &mut h, account_id, &mut replies);
                 return replies;
             }
             _ => {}
         }
     }
 
+    // 2. Parse ME_LOAD_ALL (-30/-127) with read access to h.gamedata
+    if cmd == CMD_SUB_COMMAND {
+        let sub = payload.first().copied().unwrap_or(0) as i8;
+        if sub == SUB_ME_LOAD_ALL {
+            let parsed = parse_me_load_all(payload, &h.gamedata);
+            if let Some(me) = parsed {
+                if let Some(w) = h.worlds.get_mut(&account_id) {
+                    w.packets_rx += 1;
+                    w.char_id = me.char_id;
+                    if !me.name.is_empty() { w.char_name = me.name.clone(); }
+                    w.gender = me.gender;
+                    w.head = me.head;
+                    if me.body_part >= 0 { w.body_part = me.body_part; }
+                    if me.leg_part >= 0 { w.leg_part = me.leg_part; }
+                    if me.weapon_part >= 0 { w.weapon_part = me.weapon_part; }
+                    w.speed = me.speed;
+                    if me.level > 0 { w.level = me.level; }
+                    w.clan = me.clan;
+                    w.max_hp = me.max_hp;
+                    w.hp = me.hp;
+                    w.max_mp = me.max_mp;
+                    w.mp = me.mp;
+                    w.exp = me.exp;
+                    w.skills = me.skills;
+                    w.yen = me.yen;
+                    w.xu = me.xu;
+                    w.luong = me.luong;
+                    w.bag = me.bag;
+                    w.push_log(format!(
+                        "[ME] {} Lv.{} · HP {}/{} · MP {}/{} · Yên {} · {} skill · {} túi",
+                        w.char_name, w.level, w.hp, w.max_hp, w.mp, w.max_mp, w.yen, w.skills.len(), w.bag.len()
+                    ));
+                    if let Some(&first_skill) = w.skills.first() {
+                        replies.push(build_select_skill(first_skill));
+                    }
+                }
+            } else if let Some(w) = h.worlds.get_mut(&account_id) {
+                w.packets_rx += 1;
+                w.push_log(format!("[ME] Nhận gói -30/-127 ({} bytes)", payload.len()));
+            }
+            return replies;
+        }
+    }
+
+    // 3. Handle all per-account world & gameplay packets
     if let Some(w) = h.worlds.get_mut(&account_id) {
         w.packets_rx += 1;
         match cmd {
             CMD_NOT_MAP => {
                 let sub = payload.first().copied().unwrap_or(0) as i8;
                 match sub {
-                    SUB_DATA_VERSIONS => {
-                        let v_data = payload.get(1).copied().unwrap_or(0);
-                        let v_map = payload.get(2).copied().unwrap_or(0);
-                        let v_skill = payload.get(3).copied().unwrap_or(0);
-                        let v_item = payload.get(4).copied().unwrap_or(0);
-                        w.push_log(format!("[DATA] Versions: data={} map={} skill={} item={}", v_data, v_map, v_skill, v_item));
-                        let marker = data_root.join("cache").join("data").join(format!("v_{}_{}_{}_{}.ok", v_data, v_map, v_skill, v_item));
-                        if !marker.exists() {
-                            replies.push(build_request_data(SUB_UPDATE_DATA));
-                            replies.push(build_request_data(SUB_UPDATE_MAP));
-                            replies.push(build_request_data(SUB_UPDATE_SKILL));
-                            replies.push(build_request_data(SUB_UPDATE_ITEM));
-                            let _ = std::fs::write(&marker, b"1");
-                        }
-                    }
                     SUB_SELECT_CHAR => {
                         if let Some(chars) = parse_char_list(payload) {
                             w.char_slots = chars.clone();
                             w.phase = SessionPhase::CharSelect;
                             if chars.is_empty() {
-                                w.status_text = "Tài khoản chưa tạo nhân vật".into();
+                                w.status_text = "Tài khoản chưa tạo nhân vật trên Server này".into();
+                                w.push_log("[CHAR] Danh sách nhân vật trống (0 NV)".into());
                             } else {
                                 let target = if !preferred_char.is_empty() {
                                     chars.iter().find(|c| c.name.eq_ignore_ascii_case(preferred_char)).unwrap_or(&chars[0])
@@ -365,6 +496,7 @@ fn handle_incoming_packet(
                                 w.leg_part = target.leg;
                                 w.weapon_part = target.weapon;
                                 w.status_text = format!("Đang vào NV {} (Lv.{})...", target.name, target.level);
+                                w.push_log(format!("[CHAR] Nhận {} NV · Tự chọn '{}' Lv.{}", chars.len(), target.name, target.level));
                                 replies.push(build_select_char(&target.name));
                                 global_note = Some(format!("[#{}] Chọn NV {} (Lv.{})", account_id, target.name, target.level));
                             }
@@ -378,39 +510,8 @@ fn handle_incoming_packet(
                     _ => {}
                 }
             }
-            CMD_SUB_COMMAND => {
-                let sub = payload.first().copied().unwrap_or(0) as i8;
-                if sub == SUB_ME_LOAD_ALL {
-                    if let Some(me) = parse_me_load_all(payload, version == ProtocolVersion::V251) {
-                        w.char_id = me.char_id;
-                        w.char_name = me.name.clone();
-                        w.gender = me.gender;
-                        w.head = me.head;
-                        w.speed = me.speed;
-                        w.level = me.level;
-                        w.clan = me.clan;
-                        w.max_hp = me.max_hp;
-                        w.hp = me.hp;
-                        w.max_mp = me.max_mp;
-                        w.mp = me.mp;
-                        w.exp = me.exp;
-                        w.skills = me.skills;
-                        w.yen = me.yen;
-                        w.xu = me.xu;
-                        w.luong = me.luong;
-                        w.bag = me.bag;
-                        w.push_log(format!(
-                            "[ME] {} Lv.{} · HP {}/{} · MP {}/{} · Yên {} · {} skill · {} túi",
-                            w.char_name, w.level, w.hp, w.max_hp, w.mp, w.max_mp, w.yen, w.skills.len(), w.bag.len()
-                        ));
-                        if let Some(&first_skill) = w.skills.first() {
-                            replies.push(build_select_skill(first_skill));
-                        }
-                    }
-                }
-            }
             CMD_MAP_INFO => {
-                if let Some(info) = parse_map_info(payload, version == ProtocolVersion::V251) {
+                if let Some(info) = parse_map_info(payload, is_new_proto) {
                     w.phase = SessionPhase::InGame;
                     w.is_map_preview = false;
                     w.map_id = info.map_id;
@@ -422,6 +523,8 @@ fn handle_incoming_packet(
                     w.body.y = info.player_y;
                     w.body.vx = 0;
                     w.body.vy = 0;
+                    w.body.on_ground = true;
+                    w.body.jump_count = 0;
                     w.last_sent_x = info.player_x;
                     w.last_sent_y = info.player_y;
                     w.walk_target = None;
@@ -439,6 +542,8 @@ fn handle_incoming_packet(
                     );
                     w.push_log(log_msg.clone());
                     global_note = Some(format!("[#{}] {}", account_id, log_msg));
+                } else {
+                    w.push_log(format!("[MAP] Lỗi giải mã MAP_INFO -18 ({} bytes, new_proto={})", payload.len(), is_new_proto));
                 }
             }
             CMD_MOVE => {
@@ -612,6 +717,17 @@ fn handle_incoming_packet(
                     w.push_chat(format!("[Server] {}", alert));
                     w.push_log(format!("[ALERT] {}", alert));
                     global_note = Some(format!("[SV #{}] {}", account_id, alert));
+                }
+            }
+            CMD_NOT_LOGIN => {
+                let sub = payload.first().copied().unwrap_or(0) as i8;
+                let mut r = NsoReader::new(&payload[1.min(payload.len())..]);
+                if let Some(txt) = r.read_utf() {
+                    if !txt.is_empty() {
+                        w.status_text = txt.clone();
+                        w.push_log(format!("[LOGIN sub={}] {}", sub, txt));
+                        global_note = Some(format!("[LOGIN #{}] {}", account_id, txt));
+                    }
                 }
             }
             _ => {}

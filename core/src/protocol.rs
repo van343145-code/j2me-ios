@@ -59,6 +59,7 @@ pub const SUB_UPDATE_SKILL: i8  = -120;
 pub const SUB_UPDATE_ITEM: i8   = -119;
 pub const SUB_SMALL_IMAGE: i8   = -115;
 pub const SUB_MAP_BIN: i8       = -109;
+pub const SUB_CLIENT_OK: i8     = -101; // Exact Class_hj.aa() = e[65] = -(0x1D ^ 0x78) = -101!
 
 // Sub-commands under CMD_SUB_COMMAND (-30)
 pub const SUB_ME_LOAD_ALL: i8   = -127;
@@ -77,6 +78,7 @@ impl NsoWriter {
     pub fn write_bool(&mut self, v: bool) { self.buf.push(if v { 1 } else { 0 }); }
     pub fn write_i16(&mut self, v: i16) { self.buf.extend_from_slice(&v.to_be_bytes()); }
     pub fn write_i32(&mut self, v: i32) { self.buf.extend_from_slice(&v.to_be_bytes()); }
+    pub fn write_i64(&mut self, v: i64) { self.buf.extend_from_slice(&v.to_be_bytes()); }
     pub fn write_utf(&mut self, s: &str) {
         let b = s.as_bytes();
         self.write_i16(b.len() as i16);
@@ -144,29 +146,31 @@ impl<'a> NsoReader<'a> {
 
 // ======================= OUTGOING PACKET BUILDERS (Class_hj.java) =======================
 
-pub fn build_client_info(version: ProtocolVersion) -> NsoMessage {
+/// Exact Class_hj.g() (`CLIENT_INFO`, -29/-125) matching Teamobi & NSOVTIDOL byte-for-byte!
+/// NOTE: Class_hj.p(Class_cn.ab(), 25/76) is `==` (private-server only), NEVER written for Teamobi!
+pub fn build_client_info(_version: ProtocolVersion) -> NsoMessage {
     let mut w = NsoWriter::new();
     w.write_i8(SUB_CLIENT_INFO);
-    w.write_u8(0); // typeClient
+    w.write_u8(0); // typeClient = 0 (J2ME/Mobile)
     w.write_u8(1); // zoomLevel = 1 (x1 assets)
-    w.write_bool(false);
-    w.write_i32(420);
-    w.write_i32(252);
-    w.write_bool(false);
-    w.write_bool(true); // touch
-    w.write_utf("NSOVTIDOL-iOS-ARM64");
-    if version.numeric_code() >= 217 {
-        w.write_utf(CLIENT_MD5_TOKEN);
-    }
-    w.write_u8(0);
-    w.write_i32(0);
-    w.write_u8(0);
-    w.write_i32(0);
-    w.write_utf("NSOVTIDOL");
-    if version.numeric_code() >= 251 {
-        w.write_bool(true);
-    }
+    w.write_bool(false); // isGPRS
+    w.write_i32(420); // screen width
+    w.write_i32(252); // screen height
+    w.write_bool(false); // isQwerty
+    w.write_bool(true); // isTouch
+    w.write_utf("j2me"); // microedition.platform
+    w.write_u8(0); // 0
+    w.write_i32(0); // 0
+    w.write_u8(0); // Class_ah.ff (language = 0 VI)
+    w.write_i32(0); // Class_du.g (provider = 0)
+    w.write_utf(""); // Class_du.f (agent = "")
     NsoMessage { cmd: CMD_NOT_LOGIN, payload: w.into_bytes() }
+}
+
+pub fn build_client_ok() -> NsoMessage {
+    let mut w = NsoWriter::new();
+    w.write_i8(SUB_CLIENT_OK);
+    NsoMessage { cmd: CMD_NOT_MAP, payload: w.into_bytes() }
 }
 
 pub fn build_login(
@@ -360,6 +364,9 @@ pub struct ParsedMyCharAll {
     pub name: String,
     pub gender: i8,
     pub head: i16,
+    pub body_part: i16,
+    pub leg_part: i16,
+    pub weapon_part: i16,
     pub speed: i16,
     pub level: u16,
     pub clan: String,
@@ -375,37 +382,40 @@ pub struct ParsedMyCharAll {
     pub bag: Vec<ParsedBagItem>,
 }
 
-/// Parses CMD_SUB_COMMAND (-30) sub -127 ME_LOAD_ALL (Class_at.java lines 18728-19125).
-pub fn parse_me_load_all(payload: &[u8], is_v251: bool) -> Option<ParsedMyCharAll> {
+/// Parses CMD_SUB_COMMAND (-30) sub -127 ME_LOAD_ALL (EXACT Class_at.java lines 18725-19380!).
+pub fn parse_me_load_all(payload: &[u8], db: &crate::gamedata::GameDataDb) -> Option<ParsedMyCharAll> {
     let mut r = NsoReader::new(payload);
     if r.read_i8()? != SUB_ME_LOAD_ALL {
         return None;
     }
+    // Exact order verified from Class_at.java bytecode lines 18725-18881:
     let char_id = r.read_i32()?;
-    let name = r.read_utf()?;
+    let clan = r.read_utf()?;
+    if !clan.is_empty() {
+        let _clan_type = r.read_i8()?;
+    }
     let _task_id = r.read_i8()?;
     let gender = r.read_i8()?;
-    let head = r.read_i8()? as i16;
-    let speed = r.read_i16()?;
-    let level = r.read_u8()? as u16;
-    let clan = r.read_utf()?;
-    let _clan_type = r.read_i8()?;
-    let _status = r.read_i8()?;
+    let mut head = r.read_i16()?;
+    let speed = (r.read_u8()? as i16).max(4);
+    let name = r.read_utf()?;
+    let _pk = r.read_i8()?;
+    let _type_pk = r.read_i8()?;
     let max_hp = r.read_i32()?.max(1);
     let hp = r.read_i32()?.max(0);
     let max_mp = r.read_i32()?.max(1);
     let mp = r.read_i32()?.max(0);
     let exp = r.read_i64()?;
     let _exp_down = r.read_i64()?;
-    let _p1 = r.read_i16()?;
-    let _p2 = r.read_i16()?;
+    let _eff5_hp = r.read_i16()?;
+    let _eff5_mp = r.read_i16()?;
     let _class_id = r.read_i8()?;
-    let _p3 = r.read_i16()?;
-    let _p4 = r.read_i16()?;
-    let _p5 = r.read_i16()?;
-    let _d1 = r.read_i32()?;
-    let _d2 = r.read_i32()?;
-    let _cu = r.read_i16()?;
+    let _skill_pt = r.read_i16()?;
+    let _p0 = r.read_i16()?;
+    let _p1 = r.read_i16()?;
+    let _p2 = r.read_i32()?;
+    let _p3 = r.read_i32()?;
+    let _pot_pt = r.read_i16()?;
 
     let skill_count = r.read_u8().unwrap_or(0) as usize;
     let mut skills = Vec::with_capacity(skill_count);
@@ -415,27 +425,56 @@ pub fn parse_me_load_all(payload: &[u8], is_v251: bool) -> Option<ParsedMyCharAl
         }
     }
 
-    let (yen, xu) = if is_v251 {
-        (r.read_i64().unwrap_or(0), r.read_i64().unwrap_or(0))
-    } else {
-        (r.read_i32().unwrap_or(0) as i64, r.read_i32().unwrap_or(0) as i64)
-    };
+    // Standard Teamobi servers send yen (i32), xu (i32), luong (i32) (Class_at lines 19033-19049)
+    let yen = r.read_i32().unwrap_or(0) as i64;
+    let xu = r.read_i32().unwrap_or(0) as i64;
     let luong = r.read_i32().unwrap_or(0);
 
+    // Exact arrItemBag loop (Class_at lines 19051-19225):
+    // tid (i16); if tid != -1: isLock (bool), [upgrade (i8) if item_type in 0..=15 or 29..=34], isExpires (bool), qty (u16)
     let bag_cap = r.read_u8().unwrap_or(0) as usize;
     let mut bag = Vec::new();
     for idx in 0..bag_cap {
         let Some(tid) = r.read_i16() else { break };
         if tid != -1 {
             let is_lock = r.read_bool().unwrap_or(false);
-            let qty = r.read_i16().unwrap_or(1) as i32;
+            let has_upgrade = db.item_info(tid).map(|it| {
+                (it.item_type >= 0 && it.item_type <= 15) || (it.item_type >= 29 && it.item_type <= 34)
+            }).unwrap_or(false);
+            if has_upgrade {
+                let _upgrade = r.read_i8();
+            }
+            let _is_expires = r.read_bool();
+            let qty = r.read_i16().map(|v| v as u16 as i32).unwrap_or(1);
             bag.push(ParsedBagItem { index: idx as u8, template_id: tid, is_lock, quantity: qty.max(1) });
         }
     }
 
+    // Exact arrItemBody (16 equipment slots, Class_at lines 19248-19380) -> real equipped weapon/body/leg/mask!
+    let mut weapon_part: i16 = -1;
+    let mut body_part: i16 = -1;
+    let mut leg_part: i16 = -1;
+    for _ in 0..16 {
+        let Some(tid) = r.read_i16() else { break };
+        if tid != -1 {
+            let _upgrade = r.read_i8();
+            let _sys = r.read_i8();
+            if let Some(info) = db.item_info(tid) {
+                match info.item_type {
+                    1 => weapon_part = info.part,
+                    2 => body_part = info.part,
+                    6 => leg_part = info.part,
+                    11 if info.part >= 0 => head = info.part,
+                    _ => {}
+                }
+            }
+        }
+    }
+
     Some(ParsedMyCharAll {
-        char_id, name, gender, head, speed, level, clan,
-        max_hp, hp, max_mp, mp, exp, skills, yen, xu, luong, bag,
+        char_id, name, gender, head, body_part, leg_part, weapon_part, speed,
+        level: 0, // populated from CharList or ME_LOAD_INFO/exp
+        clan, max_hp, hp, max_mp, mp, exp, skills, yen, xu, luong, bag,
     })
 }
 
@@ -659,5 +698,62 @@ mod tests {
         assert_eq!(info.mobs.len(), 1);
         assert_eq!(info.mobs[0].hp, 4500);
         assert_eq!(info.npcs.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_me_load_all_exact_teamobi_layout() {
+        let mut db = crate::gamedata::GameDataDb::default();
+        db.item_templates.push(crate::gamedata::ItemTemplate {
+            id: 0, item_type: 16, gender: -1, name: "HP Nhỏ".into(), level: 1, icon_id: 10, part: -1,
+        });
+        db.item_templates.push(crate::gamedata::ItemTemplate {
+            id: 1, item_type: 1, gender: -1, name: "Kiếm Tre".into(), level: 1, icon_id: 11, part: 42,
+        });
+
+        let mut w = NsoWriter::new();
+        w.write_i8(SUB_ME_LOAD_ALL);
+        w.write_i32(99001); // char_id
+        w.write_utf("VTClan"); // clan (non-empty -> triggers clan_type byte!)
+        w.write_i8(1); // clan_type
+        w.write_i8(5); // task_id
+        w.write_i8(1); // gender
+        w.write_i16(27); // head (short!)
+        w.write_u8(6); // speed (byte!)
+        w.write_utf("NinjaVT"); // name
+        w.write_i8(0); // pk
+        w.write_i8(0); // type_pk
+        w.write_i32(2500); // max_hp
+        w.write_i32(2100); // hp
+        w.write_i32(1200); // max_mp
+        w.write_i32(900); // mp
+        w.write_i64(50000); // exp
+        w.write_i64(0); // exp_down
+        w.write_i16(0); w.write_i16(0); w.write_i8(1); w.write_i16(0);
+        w.write_i16(10); w.write_i16(10); w.write_i32(20); w.write_i32(20); w.write_i16(0);
+        w.write_u8(2); w.write_i16(10); w.write_i16(11); // 2 skills
+        w.write_i32(123456); // yen (i32!)
+        w.write_i32(7890); // xu (i32!)
+        w.write_i32(55); // luong
+        w.write_u8(2); // bag_cap
+        w.write_i16(0); w.write_bool(true); w.write_bool(false); w.write_i16(25); // HP potion (non-equip)
+        w.write_i16(-1); // empty slot
+        // 16 arrItemBody slots: slot 1 = Kiếm Tre (tid=1, part=42)
+        for slot in 0..16 {
+            if slot == 1 {
+                w.write_i16(1); w.write_i8(8); w.write_i8(1);
+            } else {
+                w.write_i16(-1);
+            }
+        }
+        let me = parse_me_load_all(&w.into_bytes(), &db).expect("ME_LOAD_ALL must parse cleanly");
+        assert_eq!(me.char_id, 99001);
+        assert_eq!(me.clan, "VTClan");
+        assert_eq!(me.name, "NinjaVT");
+        assert_eq!(me.head, 27);
+        assert_eq!(me.speed, 6);
+        assert_eq!(me.yen, 123456);
+        assert_eq!(me.bag.len(), 1);
+        assert_eq!(me.bag[0].quantity, 25);
+        assert_eq!(me.weapon_part, 42);
     }
 }

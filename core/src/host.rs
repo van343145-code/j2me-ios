@@ -378,7 +378,18 @@ impl HostRuntime {
         let map = self.maps.get_or_default(map_id);
         let tile_id = if tile_id_override >= 1 && tile_id_override <= 5 { tile_id_override } else { map.tile_id };
         let bg_id = if bg_id_override <= 16 { bg_id_override } else {
-            match map_id { 22 => 3, 27 => 6, 38 => 9, 72 => 7, 91..=134 => 5, _ => 0 }
+            match map_id {
+                1 | 10 | 17 => 0,
+                2..=5 | 11 | 12 | 43 | 48 => 4,
+                22 | 23 => 3,
+                27 | 70 => 6,
+                28 | 32 | 39 => 1,
+                38 => 9,
+                72 => 7,
+                50 | 60 | 65 => 11,
+                91..=134 => 5,
+                _ => (map_id % 8) as u8,
+            }
         };
         let spawn_x = (map.width as i32 * 24 / 3).clamp(96, (map.width as i32 * 24 - 96).max(96));
         let spawn_y = map.find_street_spawn_y(spawn_x);
@@ -415,12 +426,13 @@ impl HostRuntime {
         }
     }
 
-    /// Continuous Analog / D-Pad input state from GameViewScreen.
-    pub fn viewer_set_input(&mut self, dir: i8, jump: bool) {
+    /// Continuous Analog / D-Pad input state from GameViewScreen (supports Run, Double-Jump, Drop-Down!).
+    pub fn viewer_set_input(&mut self, dir: i8, jump: bool, down: bool) {
         let Some(aid) = self.viewed_account_id else { return };
         if let Some(w) = self.worlds.get_mut(&aid) {
             w.hold_dir = dir.clamp(-1, 1);
             if jump { w.hold_jump = true; }
+            if down { w.hold_down = true; }
         }
     }
 
@@ -533,6 +545,26 @@ impl HostRuntime {
             "zones" => self.queue_action(aid, OutgoingAction::RequestZones),
             "change_zone" => self.queue_action(aid, OutgoingAction::ChangeZone(arg.clamp(0, 29) as u8)),
             "use_item" => self.queue_action(aid, OutgoingAction::UseBagItem(arg.clamp(0, 255) as u8)),
+            "use_hp_pot" => {
+                let idx_opt = self.worlds.get(&aid).and_then(|w| {
+                    w.bag.iter().find(|b| {
+                        self.gamedata.item_info(b.template_id).map(|t| t.item_type == 16).unwrap_or(b.template_id >= 13 && b.template_id <= 17)
+                    }).map(|b| b.index)
+                });
+                if let Some(idx) = idx_opt {
+                    self.queue_action(aid, OutgoingAction::UseBagItem(idx));
+                }
+            }
+            "use_mp_pot" => {
+                let idx_opt = self.worlds.get(&aid).and_then(|w| {
+                    w.bag.iter().find(|b| {
+                        self.gamedata.item_info(b.template_id).map(|t| t.item_type == 17).unwrap_or(b.template_id >= 18 && b.template_id <= 22)
+                    }).map(|b| b.index)
+                });
+                if let Some(idx) = idx_opt {
+                    self.queue_action(aid, OutgoingAction::UseBagItem(idx));
+                }
+            }
             "revive_town" => self.queue_action(aid, OutgoingAction::Revive(true)),
             "revive_here" => self.queue_action(aid, OutgoingAction::Revive(false)),
             "close_dialog" => { if let Some(w) = self.worlds.get_mut(&aid) { w.npc_dialog = None; } }
@@ -661,16 +693,24 @@ impl HostRuntime {
         // MyChar + exact Class_kd.ea (CharInfo) PartInfo frames!
         let cf_idx = match w.anim_state {
             1 => 2 + ((w.move_sync_div as usize / 2) % 5), // 5-frame Run cycle (ea[2..6])
-            2 => 7, // Jump (ea[7])
+            2 | 6 => 7, // Jump & Double-Jump (ea[7])
             3 => 8, // Fall (ea[12])
             4 => 9, // Attack (ea[13])
             _ => (w.move_sync_div as usize / 12) % 2, // Stand breath (ea[0..1])
         };
+        let hp_pots: i32 = w.bag.iter().filter(|b| {
+            db.item_info(b.template_id).map(|t| t.item_type == 16).unwrap_or(b.template_id >= 13 && b.template_id <= 17)
+        }).map(|b| b.quantity).sum();
+        let mp_pots: i32 = w.bag.iter().filter(|b| {
+            db.item_info(b.template_id).map(|t| t.item_type == 17).unwrap_or(b.template_id >= 18 && b.template_id <= 22)
+        }).map(|b| b.quantity).sum();
+
         o.push_str(&format!(
-            "\"me\":{{\"char_id\":{},\"name\":\"{}\",\"lv\":{},\"hp\":{},\"max_hp\":{},\"mp\":{},\"max_mp\":{},\"yen\":{},\"xu\":{},\"luong\":{},\"x\":{},\"y\":{},\"dir\":{},\"head\":{},\"anim\":{},\"on_ground\":{},\"sel_skill\":{},\"kills\":{},\"parts\":",
+            "\"me\":{{\"char_id\":{},\"name\":\"{}\",\"lv\":{},\"hp\":{},\"max_hp\":{},\"mp\":{},\"max_mp\":{},\"exp\":{},\"yen\":{},\"xu\":{},\"luong\":{},\"x\":{},\"y\":{},\"vx\":{},\"vy\":{},\"dir\":{},\"head\":{},\"anim\":{},\"on_ground\":{},\"jump_cnt\":{},\"in_water\":{},\"hp_pots\":{},\"mp_pots\":{},\"sel_skill\":{},\"kills\":{},\"parts\":",
             w.char_id, json_escape(&w.char_name), w.level, w.hp, w.max_hp, w.mp, w.max_mp,
-            w.yen, w.xu, w.luong, w.body.x, w.body.y, w.body.dir, w.head, w.anim_state,
-            w.body.on_ground, w.selected_skill_idx, w.kills
+            w.exp, w.yen, w.xu, w.luong, w.body.x, w.body.y, w.body.vx, w.body.vy,
+            w.body.dir, w.head, w.anim_state, w.body.on_ground, w.body.jump_count,
+            w.body.in_water, hp_pots, mp_pots, w.selected_skill_idx, w.kills
         ));
         push_part_set_json(&mut o, db, w.head, w.body_part, w.leg_part, w.weapon_part, cf_idx);
         o.push_str("},");

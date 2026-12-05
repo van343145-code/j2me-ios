@@ -123,12 +123,13 @@ pub struct LiveWorld {
     pub kills: u32,
     pub body: PhysicsBody,
 
-    // Smooth Game Control & Animation State (20Hz real terrain controller!)
+    // Smooth Game Control & Animation State (30Hz real Class_kd terrain controller!)
     pub hold_dir: i8,
     pub hold_jump: bool,
+    pub hold_down: bool,
     pub walk_target: Option<(i32, i32)>,
     pub pending_interact: PendingInteract,
-    pub anim_state: u8, // 0=Stand, 1=Run, 2=Jump, 3=Fall, 4=Attack, 5=Dead
+    pub anim_state: u8, // 0=Stand, 1=Run, 2=Jump, 3=Fall, 4=Attack, 5=Dead, 6=DoubleJump
     pub attack_anim_ticks: u8,
     pub last_sent_x: i32,
     pub last_sent_y: i32,
@@ -191,6 +192,7 @@ impl Default for LiveWorld {
             body: PhysicsBody::new(120, 216),
             hold_dir: 0,
             hold_jump: false,
+            hold_down: false,
             walk_target: None,
             pending_interact: PendingInteract::None,
             anim_state: 0,
@@ -259,8 +261,8 @@ impl LiveWorld {
         });
     }
 
-    /// Real 20Hz interactive Ninja physics + path-following controller (Class_cs terrain collision).
-    /// Handles continuous Analog stick movement, Tap-to-Walk/Jump, Ledge step-up, and arrival interaction.
+    /// Real 30Hz Class_kd Ninja physics + path-following controller (Class_cs terrain collision).
+    /// Handles continuous Analog stick movement, Double-Jump (Khinh công), Drop-down bridge, Tap-to-Walk/Jump, and arrival interaction.
     pub fn step_local_physics(&mut self, map: &TileMap) -> Vec<OutgoingAction> {
         let mut actions = Vec::new();
         if self.phase != SessionPhase::InGame && !self.is_map_preview {
@@ -273,14 +275,17 @@ impl LiveWorld {
 
         let mut move_dir: i8 = 0;
         let mut want_jump = false;
+        let mut want_down = false;
 
-        if self.hold_dir != 0 || self.hold_jump {
+        if self.hold_dir != 0 || self.hold_jump || self.hold_down {
             // Direct manual Analog / D-Pad control cancels tap-to-walk target
             self.walk_target = None;
             self.pending_interact = PendingInteract::None;
             move_dir = self.hold_dir;
             want_jump = self.hold_jump;
+            want_down = self.hold_down;
             self.hold_jump = false;
+            self.hold_down = false;
         } else if let Some((tx, ty)) = self.walk_target {
             let dx = tx - self.body.x;
             let dy = ty - self.body.y;
@@ -310,25 +315,36 @@ impl LiveWorld {
                 }
             } else {
                 move_dir = if dx > 4 { 1 } else if dx < -4 { -1 } else { 0 };
-                if dy < -26 && self.body.on_ground {
+                if dy < -26 && (self.body.on_ground || (self.body.vy >= 0 && self.body.jump_count == 1)) {
                     want_jump = true;
+                } else if dy > 32 && self.body.on_ground && dx.abs() < 64 {
+                    want_down = true;
                 }
             }
         }
 
-        // Step real Class_cs terrain physics (gravity, solid ground, walls, bridge, step-up!)
-        let hit_wall = self.body.step(map, move_dir, want_jump);
+        // Step exact Class_kd.java 30Hz Ninja physics (speed, gravity +1, double-jump, drop-down, wall snap!)
+        let was_on_ground = self.body.on_ground;
+        let cspeed = (self.speed as i32).max(5);
+        let (hit_wall, did_double_jump) = self.body.step_nso(map, move_dir, want_jump, want_down, cspeed);
         if hit_wall && self.walk_target.is_some() && self.body.on_ground {
-            // Auto-hop low steps/obstacles when walking to a tapped spot
-            self.body.step(map, move_dir, true);
+            let _ = self.body.step_nso(map, move_dir, true, false, cspeed);
+        }
+        if did_double_jump {
+            // Spawn Ninja Khinh Công dust/cloud burst under feet!
+            self.effects.push(VisualFx { kind: 3, x: self.body.x, y: self.body.y - 6, life: 8 });
         }
 
         // Update real animation state for CharPainter
         if self.attack_anim_ticks > 0 {
             self.anim_state = 4; // Attack
         } else if !self.body.on_ground {
-            self.anim_state = if self.body.vy < 0 { 2 } else { 3 }; // Jump / Fall
-        } else if move_dir != 0 {
+            if self.body.jump_count >= 2 && self.body.vy < 4 {
+                self.anim_state = 6; // Double-jump somersault!
+            } else {
+                self.anim_state = if self.body.vy < 0 { 2 } else { 3 }; // Jump / Fall
+            }
+        } else if self.body.vx != 0 {
             self.anim_state = 1; // Run
         } else {
             self.anim_state = 0; // Stand
@@ -337,10 +353,13 @@ impl LiveWorld {
         // Advance animation/sync counter on every physics tick (online & preview)
         self.move_sync_div = self.move_sync_div.wrapping_add(1);
 
-        // Sync real CMD_MOVE (1) smoothly to server every ~3 ticks when coordinates changed
+        // Sync real CMD_MOVE (1) matching Class_kd.bm(): every >=24px delta OR on landing/stopping!
         if !self.is_map_preview && self.phase == SessionPhase::InGame {
-            let moved = (self.body.x - self.last_sent_x).abs() >= 6 || (self.body.y - self.last_sent_y).abs() >= 6;
-            if moved && (self.move_sync_div % 3 == 0 || move_dir == 0) {
+            let dx_sent = (self.body.x - self.last_sent_x).abs();
+            let dy_sent = (self.body.y - self.last_sent_y).abs();
+            let just_landed = !was_on_ground && self.body.on_ground;
+            let stopped_moved = move_dir == 0 && self.body.vx == 0 && (dx_sent >= 4 || dy_sent >= 4);
+            if dx_sent >= 24 || dy_sent >= 24 || just_landed || stopped_moved {
                 self.last_sent_x = self.body.x;
                 self.last_sent_y = self.body.y;
                 actions.push(OutgoingAction::MoveTo(self.body.x as i16, self.body.y as i16));
@@ -356,6 +375,7 @@ impl LiveWorld {
         self.is_map_preview = false;
         self.hold_dir = 0;
         self.hold_jump = false;
+        self.hold_down = false;
         self.walk_target = None;
         self.pending_interact = PendingInteract::None;
         self.mobs.clear();

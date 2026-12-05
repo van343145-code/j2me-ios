@@ -309,8 +309,8 @@ pub extern "C" fn nso_viewer_tap_world(wx: i32, wy: i32) {
 }
 
 #[no_mangle]
-pub extern "C" fn nso_viewer_set_input(dir: i8, jump: bool) {
-    if let Ok(mut h) = host().lock() { h.viewer_set_input(dir, jump); }
+pub extern "C" fn nso_viewer_set_input(dir: i8, jump: bool, down: bool) {
+    if let Ok(mut h) = host().lock() { h.viewer_set_input(dir, jump, down); }
 }
 
 #[no_mangle]

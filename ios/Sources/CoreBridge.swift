@@ -124,15 +124,22 @@ struct ViewerMeModel: Codable {
     let max_hp: Int
     let mp: Int
     let max_mp: Int
+    let exp: Int64
     let yen: Int64
     let xu: Int64
     let luong: Int
     let x: Int
     let y: Int
+    let vx: Int
+    let vy: Int
     let dir: Int
     let head: Int
     let anim: Int
     let on_ground: Bool
+    let jump_cnt: Int
+    let in_water: Bool
+    let hp_pots: Int
+    let mp_pots: Int
     let sel_skill: Int
     let kills: Int
     let parts: PartSetModel?
@@ -324,6 +331,7 @@ struct NsoMapEntry: Identifiable {
 final class CoreBridge: ObservableObject {
     @Published var hostState: HostStateModel?
     @Published var viewerScene: ViewerSceneModel?
+    @Published var viewerSceneTimestamp: TimeInterval = Date().timeIntervalSince1970
     @Published var globalForm: GameplayConfigModel = .defaultConfig
     @Published var isViewerPresented: Bool = false
 
@@ -378,6 +386,7 @@ final class CoreBridge: ObservableObject {
               let decoded = try? JSONDecoder().decode(ViewerSceneModel.self, from: data) else { return }
         DispatchQueue.main.async {
             self.viewerScene = decoded
+            self.viewerSceneTimestamp = Date().timeIntervalSince1970
         }
     }
 
@@ -389,14 +398,14 @@ final class CoreBridge: ObservableObject {
         refreshHost()
         refreshViewer()
         viewerTimer?.invalidate()
-        // 20Hz smooth terrain physics & real-time scene updates while Viewer is open
-        viewerTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        // 30Hz (33ms) matching exact Class_kd.java NSO tick rate!
+        viewerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             self?.refreshViewer()
         }
     }
 
     func closeViewer() {
-        nso_viewer_set_input(0, false)
+        nso_viewer_set_input(0, false, false)
         viewerTimer?.invalidate()
         viewerTimer = nil
         isViewerPresented = false
@@ -410,8 +419,8 @@ final class CoreBridge: ObservableObject {
         refreshViewer()
     }
 
-    func setInput(dir: Int8, jump: Bool) {
-        nso_viewer_set_input(dir, jump)
+    func setInput(dir: Int8, jump: Bool, down: Bool = false) {
+        nso_viewer_set_input(dir, jump, down)
     }
 
     func enterMapPreview(mapId: UInt16, tileId: UInt8 = 0, bgId: UInt8 = 255) {

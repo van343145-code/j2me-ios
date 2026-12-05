@@ -92,19 +92,19 @@ impl NsoCipher {
     pub fn decode_frame<R: Read>(&mut self, reader: &mut R) -> io::Result<NsoMessage> {
         let mut cmd_buf = [0u8; 1];
         reader.read_exact(&mut cmd_buf)?;
-        let cmd = if self.active { self.read_byte(cmd_buf[0]) as i8 } else { cmd_buf[0] as i8 };
+        let mut cmd = if self.active { self.read_byte(cmd_buf[0]) as i8 } else { cmd_buf[0] as i8 };
 
         let size: usize = if self.active {
             if cmd == CMD_EXTENDED_FRAME {
-                let mut hdr = [0u8; 4];
+                // Exact Class_fz.java lines 46-49: outer -32 wraps 1-byte inner cmd + 4-byte BIG-ENDIAN length!
+                let mut hdr = [0u8; 5];
                 reader.read_exact(&mut hdr)?;
-                let b0 = self.read_byte(hdr[0]) as i8 as i32;
-                let b1 = self.read_byte(hdr[1]) as i8 as i32;
-                let b2 = self.read_byte(hdr[2]) as i8 as i32;
-                let b3 = self.read_byte(hdr[3]) as i8 as i32;
-                let lo = ((b0 + 128) & 0xFF) | (((b1 + 128) & 0xFF) << 8);
-                let hi = ((b2 + 128) & 0xFF) | (((b3 + 128) & 0xFF) << 8);
-                ((hi << 16) | lo) as usize
+                cmd = self.read_byte(hdr[0]) as i8;
+                let mut len: u32 = 0;
+                for &hb in &hdr[1..5] {
+                    len = (len << 8) | (self.read_byte(hb) as u32);
+                }
+                len as usize
             } else {
                 let mut hdr = [0u8; 2];
                 reader.read_exact(&mut hdr)?;
@@ -314,8 +314,8 @@ impl NsoTcpClient {
         }
         cipher.install_key_from_handshake(reply.payload[1..1 + key_len].to_vec());
 
-        // Short read timeout so our event loop stays responsive for outgoing actions & bot ticks
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(60)));
+        // Short read timeout so our event loop stays responsive for 30Hz physics & outgoing actions
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(25)));
         Ok(Self { stream, cipher })
     }
 
@@ -365,13 +365,10 @@ mod tests {
 
         let payload = vec![0xABu8; 70_000];
         let mut wire = Vec::new();
+        // Exact Class_fz.java extended frame: [-32, inner_cmd(-28), 4-byte BE length, payload]
         wire.push(tx.write_byte(CMD_EXTENDED_FRAME as u8));
-        let sz = payload.len() as i32;
-        let b0 = ((sz & 0xFF) - 128) as i8 as u8;
-        let b1 = (((sz >> 8) & 0xFF) - 128) as i8 as u8;
-        let b2 = (((sz >> 16) & 0xFF) - 128) as i8 as u8;
-        let b3 = (((sz >> 24) & 0xFF) - 128) as i8 as u8;
-        for b in [b0, b1, b2, b3] {
+        wire.push(tx.write_byte((-28i8) as u8));
+        for b in (payload.len() as u32).to_be_bytes() {
             wire.push(tx.write_byte(b));
         }
         for &b in &payload {
@@ -379,7 +376,7 @@ mod tests {
         }
         let mut cur = Cursor::new(wire);
         let dec = rx.decode_frame(&mut cur).unwrap();
-        assert_eq!(dec.cmd, CMD_EXTENDED_FRAME);
+        assert_eq!(dec.cmd, -28);
         assert_eq!(dec.payload.len(), 70_000);
     }
 }

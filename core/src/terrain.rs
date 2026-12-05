@@ -323,79 +323,188 @@ pub struct PhysicsBody {
     pub vy: i32,
     pub dir: i8,
     pub on_ground: bool,
+    pub jump_count: u8, // 0=ground, 1=first jump, 2=double-jump (Khinh công!)
+    pub in_water: bool,
 }
 
 impl PhysicsBody {
     pub fn new(x: i32, y: i32) -> Self {
-        Self { x, y, vx: 0, vy: 0, dir: 1, on_ground: false }
+        Self { x, y, vx: 0, vy: 0, dir: 1, on_ground: false, jump_count: 0, in_water: false }
     }
 
-    /// Step 1 tick of real NSO gravity, floor landing, wall collision, and step-up jumping!
-    pub fn step(&mut self, map: &TileMap, move_dir: i8, want_jump: bool) -> bool {
+    /// Exact Class_kd.java 30Hz Ninja physics:
+    /// - Smooth horizontal speed (`cspeed`) + water half-speed (`T_WATERFLOW`) + natural deceleration (`vx -> 0`)
+    /// - First Jump (`vy = -10`) + Mid-air Double-Jump / Khinh công (`jump_count == 1 -> vy = -10, horizontal boost`)
+    /// - Drop-through one-way `T_TOP` / `T_BRIDGE` platforms when `want_down` is true (never drops through `T_SOLIDGROUND`)
+    /// - Authentic `vy += 1` gravity (max 16), ceiling `T_BOTTOM` check, exact wall snap (`bh = 10`), and 1-tile step-up!
+    /// Returns `(hit_wall, did_double_jump)`.
+    pub fn step_nso(
+        &mut self,
+        map: &TileMap,
+        move_dir: i8,
+        want_jump: bool,
+        want_down: bool,
+        speed: i32,
+    ) -> (bool, bool) {
+        const BH: i32 = 10; // Class_kd.bh = 10
+        const BI: i32 = 12; // Class_kd.bi = 12
+        let cspeed = speed.clamp(4, 12);
         let mut hit_wall = false;
+        let mut did_double_jump = false;
+
+        self.in_water = map.tile_type_at_pixel(self.x, self.y - 1, T_WATERFLOW);
+
+        // 1. Horizontal velocity (Class_kd case 2: run / smooth friction deceleration)
         if move_dir != 0 {
             self.dir = move_dir;
-            let step_x = (move_dir as i32) * 6;
-            let next_x = (self.x + step_x).clamp(TILE_SIZE, map.px_width() - TILE_SIZE);
-            let wall_mask = if move_dir > 0 { T_LEFT } else { T_RIGHT };
-            let probe_y = self.y - 12;
-            let blocked_side = map.tile_type_at_pixel(next_x + (move_dir as i32) * 8, probe_y, wall_mask);
+            let target_vx = (move_dir as i32) * cspeed;
+            if self.on_ground {
+                self.vx = target_vx;
+            } else {
+                // Smooth responsive air control
+                if self.vx < target_vx {
+                    self.vx = (self.vx + 2).min(target_vx);
+                } else if self.vx > target_vx {
+                    self.vx = (self.vx - 2).max(target_vx);
+                }
+            }
+        } else if self.on_ground {
+            // Exact Class_kd.java lines 1551-1558 friction decay
+            if self.vx > 0 {
+                self.vx = (self.vx - 2).max(0);
+            } else if self.vx < 0 {
+                self.vx = (self.vx + 2).min(0);
+            }
+        } else if self.vx > 0 {
+            self.vx -= 1;
+        } else if self.vx < 0 {
+            self.vx += 1;
+        }
+
+        // 2. Jump & Ninja Double-Jump (Khinh công!)
+        if want_jump {
+            if self.on_ground {
+                self.vy = -10;
+                self.on_ground = false;
+                self.jump_count = 1;
+            } else if self.jump_count < 2 {
+                // Mid-air Ninja Double-Jump (Class_kd case 10 / double jump!)
+                self.vy = -10;
+                if move_dir != 0 {
+                    self.vx = (move_dir as i32) * (cspeed + 2);
+                }
+                self.jump_count = 2;
+                did_double_jump = true;
+            }
+        }
+
+        // 3. Drop-down through one-way platforms / bridges (when NOT standing on T_SOLIDGROUND)
+        if want_down && self.on_ground {
+            let feet_flags = map.tile_type_at_pixel(self.x, self.y, T_SOLIDGROUND);
+            let below_y = self.y + TILE_SIZE;
+            if !feet_flags && below_y < map.px_height() - TILE_SIZE {
+                self.y += 8;
+                self.vy = 2;
+                self.on_ground = false;
+                self.jump_count = 1;
+            }
+        }
+
+        // 4. Apply horizontal motion with water slow + exact Class_kd wall collision & 1-tile step-up
+        let step_dx = if self.in_water { self.vx / 2 } else { self.vx };
+        if step_dx != 0 {
+            let move_sign = if step_dx > 0 { 1 } else { -1 };
+            let candidate_x = (self.x + step_dx).clamp(TILE_SIZE, map.px_width() - TILE_SIZE);
+            let wall_mask = if move_sign > 0 { T_LEFT } else { T_RIGHT };
+            let probe_x = if move_sign > 0 { candidate_x + BH } else { candidate_x - BH - 1 };
+            let blocked_side = map.tile_type_at_pixel(probe_x, self.y - BI, wall_mask);
 
             if blocked_side {
-                // Try auto-stepping up a 1-tile ledge (24px) just like NSO terrain traversal!
-                let higher_y = self.y - TILE_SIZE - 8;
-                let higher_clear = !map.tile_type_at_pixel(next_x + (move_dir as i32) * 8, higher_y, wall_mask);
-                if self.on_ground && higher_clear {
-                    self.vy = -12;
+                // Auto-hop 1-tile step (24px) just like NSO mobile auto-climb (Class_kd line 1498)!
+                let higher_clear = !map.tile_type_at_pixel(probe_x, self.y - TILE_SIZE - BI, wall_mask);
+                if self.on_ground && higher_clear && move_dir != 0 {
+                    self.vy = -10;
                     self.on_ground = false;
-                    self.x = next_x;
+                    self.jump_count = 1;
+                    self.x = candidate_x;
                 } else {
+                    let col = probe_x.div_euclid(TILE_SIZE);
+                    self.x = if move_sign > 0 {
+                        (col * TILE_SIZE - BH).clamp(TILE_SIZE, map.px_width() - TILE_SIZE)
+                    } else {
+                        ((col + 1) * TILE_SIZE + BH).clamp(TILE_SIZE, map.px_width() - TILE_SIZE)
+                    };
+                    self.vx = 0;
                     hit_wall = true;
                 }
             } else {
-                self.x = next_x;
+                self.x = candidate_x;
             }
         }
 
-        if want_jump && self.on_ground {
-            self.vy = -13;
-            self.on_ground = false;
+        // 5. Check walking off a ledge (Class_kd lines 1561-1568)
+        if self.on_ground {
+            let still_supported = map.tile_type_at_pixel(self.x, self.y, T_TOP)
+                || map.tile_type_at_pixel(self.x, self.y, T_BRIDGE);
+            if !still_supported {
+                self.on_ground = false;
+                self.vy = 1;
+            }
         }
 
-        // Apply gravity & ground collision
-        let prev_y = self.y;
-        self.vy = (self.vy + 2).min(18);
-        let next_y = (self.y + self.vy).clamp(TILE_SIZE, map.px_height() - TILE_SIZE);
+        // 6. Apply vertical motion & exact Class_kd.java gravity (`vy += 1` per 30Hz tick!)
+        if !self.on_ground {
+            let prev_y = self.y;
+            let next_y = (self.y + self.vy).clamp(TILE_SIZE, map.px_height() - TILE_SIZE);
 
-        if self.vy >= 0 {
-            // Check every 6px along fall sweep so we never tunnel through a 24px T_TOP platform!
-            let mut landed = false;
-            let mut sample_y = prev_y;
-            while sample_y <= next_y {
-                let is_floor = map.tile_type_at_pixel(self.x, sample_y, T_TOP)
-                    || map.tile_type_at_pixel(self.x, sample_y, T_BRIDGE);
-                if is_floor {
-                    let surface_y = (sample_y / TILE_SIZE) * TILE_SIZE;
-                    if prev_y <= surface_y + 8 {
-                        self.y = surface_y;
+            if self.vy < 0 {
+                // Rising: check ceiling collision (T_BOTTOM)
+                if map.tile_type_at_pixel(self.x, next_y - 34, T_BOTTOM) {
+                    self.vy = 1;
+                } else {
+                    self.y = next_y;
+                }
+            } else {
+                // Falling: sweep every 4px so we land crisply on the exact 24px tile surface (Class_kd.ap)
+                let mut landed = false;
+                let mut sample_y = prev_y;
+                while sample_y <= next_y {
+                    let is_floor = map.tile_type_at_pixel(self.x, sample_y, T_TOP)
+                        || map.tile_type_at_pixel(self.x, sample_y, T_BRIDGE);
+                    if is_floor {
+                        let surface_y = (sample_y / TILE_SIZE) * TILE_SIZE;
+                        if prev_y <= surface_y + 8 {
+                            self.y = surface_y;
+                            self.vy = 0;
+                            self.on_ground = true;
+                            self.jump_count = 0;
+                            landed = true;
+                            break;
+                        }
+                    }
+                    sample_y += 4;
+                }
+                if !landed {
+                    self.y = next_y;
+                    if self.y >= map.px_height() - TILE_SIZE {
                         self.vy = 0;
                         self.on_ground = true;
-                        landed = true;
-                        break;
+                        self.jump_count = 0;
                     }
                 }
-                sample_y += 6;
             }
-            if !landed {
-                self.y = next_y;
-                self.on_ground = false;
+
+            if !self.on_ground {
+                self.vy = (self.vy + 1).min(16);
             }
-        } else {
-            self.y = next_y;
-            self.on_ground = false;
         }
 
-        hit_wall
+        (hit_wall, did_double_jump)
+    }
+
+    /// Backwards-compatible convenience step for unit tests & bots.
+    pub fn step(&mut self, map: &TileMap, move_dir: i8, want_jump: bool) -> bool {
+        self.step_nso(map, move_dir, want_jump, false, 6).0
     }
 }
 
@@ -409,15 +518,34 @@ impl MapRegistry {
         let known: HashMap<u16, (u8, &str)> = HashMap::from([
             (0, (2, "Khu Rừng Xanh")),
             (1, (1, "Trường Hirosaki")),
+            (2, (1, "Đồi Hoa")),
+            (3, (1, "Khu Rừng Rậm")),
+            (4, (1, "Sông Bạch")),
+            (5, (1, "Cánh Đồng Nam")),
             (10, (1, "Làng Kojin")),
+            (11, (1, "Cánh Đồng")),
+            (12, (1, "Đèo Gió")),
             (17, (1, "Làng Sanzu")),
             (22, (2, "Làng Tone")),
+            (23, (2, "Bờ Biển")),
             (27, (2, "Làng Haruna")),
+            (28, (2, "Rừng Trúc")),
             (32, (2, "Làng Chakumi")),
             (38, (2, "Rừng Đào")),
+            (39, (2, "Vách Đá")),
             (43, (3, "Làng Echigo")),
             (48, (3, "Làng Oshin")),
+            (50, (3, "Cổng Hang")),
+            (60, (3, "Đỉnh Núi")),
+            (65, (3, "Thung Lũng")),
+            (70, (2, "Đồi Tuyết")),
             (72, (2, "Thác Sương")),
+            (91, (4, "Hang 35")),
+            (94, (4, "Hang 45")),
+            (105, (4, "Hang 55")),
+            (114, (4, "Hang 65")),
+            (125, (4, "Hang 75")),
+            (134, (4, "Hang 95")),
         ]);
         let search_dirs = [dir.to_path_buf(), dir.join("maps")];
         for sdir in &search_dirs {
@@ -505,7 +633,7 @@ mod tests {
         assert_eq!(kojin.width, 80);
         assert_eq!(kojin.height, 14);
         // Drop from above the gatehouse roof (y=150 at col 15) -> lands on authentic Kojin roof row 8 (y=192)!
-        let mut roof_body = PhysicsBody { x: 360, y: 150, vx: 0, vy: 0, dir: 1, on_ground: false };
+        let mut roof_body = PhysicsBody::new(360, 150);
         for _ in 0..25 {
             roof_body.step(kojin, 0, false);
         }
@@ -513,7 +641,7 @@ mod tests {
         assert_eq!(roof_body.y, 8 * TILE_SIZE, "Expected Kojin rooftop row 8 (y=192)");
 
         // Drop below the roof (y=230 at col 15) -> lands on street grass floor row 12 (y=288)!
-        let mut body = PhysicsBody { x: 360, y: 230, vx: 0, vy: 0, dir: 1, on_ground: false };
+        let mut body = PhysicsBody::new(360, 230);
         for _ in 0..30 {
             body.step(kojin, 0, false);
         }
@@ -527,10 +655,20 @@ mod tests {
         }
         assert!(body.x > 400);
 
+        // Let character land on the raised step, then verify Jump (1) -> Ninja Double-Jump (2)!
+        for _ in 0..25 {
+            body.step(kojin, 0, false);
+        }
+        assert!(body.on_ground && body.jump_count == 0);
+        body.step_nso(kojin, 1, true, false, 6);
+        assert_eq!(body.jump_count, 1);
+        let (_, dbl) = body.step_nso(kojin, 1, true, false, 6);
+        assert!(dbl && body.jump_count == 2);
+
         // Verify Làng Tone (map/22, tileset 2) wooden boardwalk at row 9 (y=216)
         let tone = reg.get(22).expect("map/22 must exist in assets/maps");
         assert_eq!(tone.find_street_spawn_y(460), 9 * TILE_SIZE);
-        let mut b2 = PhysicsBody { x: 460, y: 180, vx: 0, vy: 0, dir: 1, on_ground: false };
+        let mut b2 = PhysicsBody::new(460, 180);
         for _ in 0..30 {
             b2.step(tone, 0, false);
         }

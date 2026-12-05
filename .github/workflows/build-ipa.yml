@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v1.1.0"
+          TAG="nsovtidol-qltk-v1.2.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v1.1.0 (.ipa) — Full 334 Game Assets, Real vData/PartInfo & 20Hz Terrain Controls" \
-            --notes "Đóng gói đủ toàn bộ 334 tài nguyên thật từ NSOVTIDOL.jar (161 map, 54 lớp nền bg0..3 theo đúng bảng 17 bầu trời Class_cn, 5 bộ tileset t/1..5 + dark_t/1..4 + mini_1..5 minimap thật, Big0..Big4, 28 HD HUD, u/wpt1 cổng chuyển map, Boss del5/9/10). Giải mã thật vData/vMap/vSkill/vItem (tên Tiếng Việt thật & icon/PartInfo thật cho Nhân vật/NPC/Quái/Skill/Túi đồ) + bộ điều khiển di chuyển mượt 20Hz bám địa hình Class_cs (Analog kéo liên tục, Chạm đất/Quái/NPC/Đồ tự chạy tới + nhảy bậc thang) + Chế độ thử địa hình 161 Map thật."
+            --title "NSOVTIDOL QLTK iOS v1.2.0 (.ipa) — Real Teamobi Login Fixed, 30Hz Class_kd Physics & Authentic NSO Game UI" \
+            --notes "Sửa triệt để đăng nhập vào game thật (khung gói lớn -32 Class_fz, CLIENT_INFO -29/-125 chuẩn Teamobi, xác nhận CLIENT_OK -28/-101 Class_hj.aa(), ME_LOAD_ALL -30/-127 chuẩn từng byte & hỗ trợ V217/V251), vật lý di chuyển 30Hz chuẩn Class_kd.java (chạy mượt, khinh công nhảy kép, rơi xuyên cầu, lội nước, nội suy 60 FPS), và giao diện Xem Game thật chuẩn Ninja School Online (parallax chân trời Class_ab + mặt trời/mây trôi, thác nước/dòng chảy động Class_is, HUD hd/topbar + EXP + mapborder/mini + hpp/mpp/arrow/skill/btnlBig0-1 + khung gỗ nâu vàng)."

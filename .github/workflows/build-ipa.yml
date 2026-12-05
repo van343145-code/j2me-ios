@@ -57,6 +57,8 @@ jobs:
         run: |
           mkdir -p dist/Payload
           cp -R ios/build/Build/Products/Release-iphoneos/NSOVTIDOLQLTK.app dist/Payload/
+          plutil -p dist/Payload/NSOVTIDOLQLTK.app/Info.plist
+          grep -q "audio" <(plutil -p dist/Payload/NSOVTIDOLQLTK.app/Info.plist)
           codesign --force --deep --sign - dist/Payload/NSOVTIDOLQLTK.app
           cd dist
           zip -qry NSOVTIDOL-QLTK.ipa Payload

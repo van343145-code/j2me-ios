@@ -14,8 +14,6 @@ targets:
       - path: Resources/nso_assets
         type: folder
         buildPhase: resources
-    info:
-      path: Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nsovtidol.qltk

@@ -2,22 +2,31 @@
 //! exact -32 extended framing, -28/-101 CLIENT_OK handshake, 30Hz Class_kd physics,
 //! real vData/vMap/vSkill/vItem parsing, dynamic SmallImage fetching, and Auto Reconnect.
 
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::bot::BotState;
+use crate::gamedata::GameDataDb;
 use crate::host::HostRuntime;
 use crate::net::{NsoMessage, NsoTcpClient};
 use crate::protocol::*;
 use crate::shared::{FLAG_RECONNECT, ProtocolVersion};
-use crate::world::{FloatText, NpcDialogState, OtherPlayer, OutgoingAction, SessionPhase, VisualFx, ZoneEntry};
+use crate::world::{FloatText, LiveWorld, NpcDialogState, OtherPlayer, OutgoingAction, SessionPhase, VisualFx, ZoneEntry};
 
 #[derive(Default)]
 struct DataSyncState {
     expected: Option<(u8, u8, u8, u8)>,
     pending_mask: u8, // bit 0=data, 1=map, 2=skill, 3=item
     sent_client_ok: bool,
+}
+
+#[derive(Default)]
+struct AssetFetchTracker {
+    requested_imgs: HashSet<i32>,
+    requested_mobs: HashSet<i16>,
 }
 
 fn make_numeric_random_token(account_id: u32) -> String {
@@ -122,6 +131,7 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
             }
 
             let mut sync_state = DataSyncState::default();
+            let mut asset_tracker = AssetFetchTracker::default();
             let mut bot = BotState::default();
             let mut last_phys_tick = Instant::now();
             let mut last_bot_tick = Instant::now();
@@ -237,6 +247,7 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                     }
                 }
                 if disconnect_requested {
+                    client.shutdown();
                     if let Ok(mut h) = host.lock() {
                         if let Some(w) = h.worlds.get_mut(&account_id) {
                             w.reset_to_offline("Đã ngắt kết nối".into(), SessionPhase::Offline);
@@ -246,13 +257,13 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                 }
 
                 let mut read_any = false;
-                for _ in 0..24 {
+                for _ in 0..32 {
                     match client.try_recv() {
                         Ok(Some(msg)) => {
                             read_any = true;
                             let followups = handle_incoming_packet(
                                 &host, account_id, acc.version, &acc.char_name, &data_root,
-                                &mut sync_state, msg.cmd, &msg.payload,
+                                &mut sync_state, &mut asset_tracker, msg.cmd, &msg.payload,
                             );
                             for fmsg in followups {
                                 let _ = client.send(&fmsg);
@@ -320,13 +331,111 @@ fn maybe_finish_data_sync(sync: &mut DataSyncState, h: &mut HostRuntime, account
     }
 }
 
+fn queue_missing_small_img(
+    img_id: i16,
+    db: &GameDataDb,
+    data_root: &Path,
+    tracker: &mut AssetFetchTracker,
+    replies: &mut Vec<NsoMessage>,
+    budget: &mut usize,
+) {
+    if img_id < 0 || *budget == 0 {
+        return;
+    }
+    if db.resolve_small_img(img_id).is_some() {
+        return;
+    }
+    let id32 = img_id as i32;
+    if !tracker.requested_imgs.insert(id32) {
+        return;
+    }
+    if data_root.join("cache").join("img").join(format!("{}.png", id32)).exists() {
+        return;
+    }
+    *budget -= 1;
+    replies.push(build_request_small_image(id32));
+}
+
+fn queue_missing_part_imgs(
+    part_id: i16,
+    db: &GameDataDb,
+    data_root: &Path,
+    tracker: &mut AssetFetchTracker,
+    replies: &mut Vec<NsoMessage>,
+    budget: &mut usize,
+) {
+    if part_id < 0 || *budget == 0 {
+        return;
+    }
+    for slot in [0usize, 1, 2] {
+        if let Some((img_id, _, _, rect)) = db.resolve_part_frame(part_id, slot) {
+            if rect.is_none() {
+                queue_missing_small_img(img_id, db, data_root, tracker, replies, budget);
+            }
+        }
+    }
+}
+
+fn queue_missing_world_assets(
+    w: &LiveWorld,
+    db: &GameDataDb,
+    data_root: &Path,
+    is_new_proto: bool,
+    tracker: &mut AssetFetchTracker,
+    replies: &mut Vec<NsoMessage>,
+) {
+    let mut mob_budget = 10usize;
+    for m in &w.mobs {
+        if mob_budget == 0 { break; }
+        if m.template_id < 0 { continue; }
+        if !tracker.requested_mobs.insert(m.template_id) { continue; }
+        let p0 = data_root.join("cache").join("mob").join(format!("{}_0.png", m.template_id));
+        if p0.exists() { continue; }
+        mob_budget -= 1;
+        replies.push(build_request_mob_data(m.template_id, is_new_proto));
+    }
+
+    let mut img_budget = 16usize;
+    for pid in [w.head, w.body_part, w.leg_part, w.weapon_part] {
+        queue_missing_part_imgs(pid, db, data_root, tracker, replies, &mut img_budget);
+    }
+    for npc in &w.npcs {
+        if let Some((h, b, l)) = db.npc_parts(npc.template_id) {
+            for pid in [h, b, l] {
+                queue_missing_part_imgs(pid, db, data_root, tracker, replies, &mut img_budget);
+            }
+        }
+    }
+    for p in &w.other_players {
+        for pid in [p.head, p.body, p.leg, p.weapon] {
+            queue_missing_part_imgs(pid, db, data_root, tracker, replies, &mut img_budget);
+        }
+    }
+    for &sid in &w.skills {
+        if let Some(sk) = db.skill_info(sid) {
+            queue_missing_small_img(sk.icon_id, db, data_root, tracker, replies, &mut img_budget);
+        }
+    }
+    for it in &w.items {
+        if let Some(info) = db.item_info(it.template_id) {
+            queue_missing_small_img(info.icon_id, db, data_root, tracker, replies, &mut img_budget);
+        }
+    }
+    for b in &w.bag {
+        if let Some(info) = db.item_info(b.template_id) {
+            queue_missing_small_img(info.icon_id, db, data_root, tracker, replies, &mut img_budget);
+        }
+    }
+}
+
 fn handle_incoming_packet(
     host: &Arc<Mutex<HostRuntime>>,
     account_id: u32,
     version: ProtocolVersion,
     preferred_char: &str,
-    data_root: &std::path::Path,
+    data_root: &Path,
     sync: &mut DataSyncState,
+    tracker: &mut AssetFetchTracker,
     cmd: i8,
     payload: &[u8],
 ) -> Vec<NsoMessage> {
@@ -461,6 +570,9 @@ fn handle_incoming_packet(
                         replies.push(build_select_skill(first_skill));
                     }
                 }
+                if let Some(w_ref) = h.worlds.get(&account_id) {
+                    queue_missing_world_assets(w_ref, &h.gamedata, data_root, is_new_proto, tracker, &mut replies);
+                }
             } else if let Some(w) = h.worlds.get_mut(&account_id) {
                 w.packets_rx += 1;
                 w.push_log(format!("[ME] Nhận gói -30/-127 ({} bytes)", payload.len()));
@@ -470,6 +582,7 @@ fn handle_incoming_packet(
     }
 
     // 3. Handle all per-account world & gameplay packets
+    let mut should_scan_assets = false;
     if let Some(w) = h.worlds.get_mut(&account_id) {
         w.packets_rx += 1;
         match cmd {
@@ -507,8 +620,25 @@ fn handle_incoming_packet(
                             let _ = std::fs::write(data_root.join("cache").join("img").join(format!("{}.png", img_id)), &bytes);
                         }
                     }
+                    SUB_MOB_DATA => {
+                        if let Some((tid, frames)) = parse_mob_data(payload) {
+                            let mob_dir = data_root.join("cache").join("mob");
+                            for (idx, png) in frames.iter().enumerate() {
+                                let _ = std::fs::write(mob_dir.join(format!("{}_{}.png", tid, idx)), png);
+                            }
+                            w.push_log(format!("[MOB] Đã tải sprite quái #{} ({} khung PNG thật)", tid, frames.len()));
+                        }
+                    }
                     _ => {}
                 }
+            }
+            CMD_MAP_CLEAR => {
+                w.mobs.clear();
+                w.items.clear();
+                w.other_players.clear();
+                w.npcs.clear();
+                w.waypoints.clear();
+                w.target_mob_id = None;
             }
             CMD_MAP_INFO => {
                 if let Some(info) = parse_map_info(payload, is_new_proto) {
@@ -542,6 +672,7 @@ fn handle_incoming_packet(
                     );
                     w.push_log(log_msg.clone());
                     global_note = Some(format!("[#{}] {}", account_id, log_msg));
+                    should_scan_assets = true;
                 } else {
                     w.push_log(format!("[MAP] Lỗi giải mã MAP_INFO -18 ({} bytes, new_proto={})", payload.len(), is_new_proto));
                 }
@@ -587,6 +718,38 @@ fn handle_incoming_packet(
                         w.other_players.push(OtherPlayer {
                             char_id: cid, name, level, hp, max_hp, x, y, dir: 1, head, body, leg, weapon,
                         });
+                        should_scan_assets = true;
+                    }
+                }
+            }
+            CMD_MOB_LIVE => {
+                let mut r = NsoReader::new(payload);
+                if let Some(mid) = r.read_u8() {
+                    let _sys = r.read_i8();
+                    let lvl_boss = r.read_i8().unwrap_or(0);
+                    let max_hp = r.read_i32().unwrap_or(0);
+                    let is_boss = r.read_bool().unwrap_or(false);
+                    if let Some(m) = w.mobs.iter_mut().find(|x| x.id == mid) {
+                        if max_hp > 0 { m.max_hp = max_hp; }
+                        m.hp = m.max_hp;
+                        m.status = 5;
+                        m.level_boss = lvl_boss;
+                        m.is_boss = is_boss;
+                    }
+                }
+            }
+            CMD_MOB_ATTACK_ME => {
+                let mut r = NsoReader::new(payload);
+                let _mid = r.read_u8();
+                if let Some(hp_dmg) = r.read_i32() {
+                    let mp_dmg = r.read_i32().unwrap_or(0);
+                    if hp_dmg > 0 {
+                        w.hp = (w.hp - hp_dmg).max(0);
+                        let (px, py) = (w.body.x, w.body.y);
+                        w.float_texts.push(FloatText { x: px, y: py - 44, text: format!("-{}", hp_dmg), is_heal: false, life: 14 });
+                    }
+                    if mp_dmg > 0 {
+                        w.mp = (w.mp - mp_dmg).max(0);
                     }
                 }
             }
@@ -619,6 +782,7 @@ fn handle_incoming_packet(
                 if let (Some(iid), Some(tid), Some(x), Some(y)) = (r.read_i16(), r.read_i16(), r.read_i16(), r.read_i16()) {
                     w.items.retain(|it| it.id != iid);
                     w.items.push(ParsedItemMap { id: iid, template_id: tid, x: x as i32, y: y as i32 });
+                    should_scan_assets = true;
                 }
             }
             CMD_ITEM_REMOVE | CMD_PICK_ITEM => {
@@ -734,6 +898,11 @@ fn handle_incoming_packet(
         }
     }
 
+    if should_scan_assets {
+        if let Some(w_ref) = h.worlds.get(&account_id) {
+            queue_missing_world_assets(w_ref, &h.gamedata, data_root, is_new_proto, tracker, &mut replies);
+        }
+    }
     if let Some(note) = global_note {
         h.push_global_log(note);
     }

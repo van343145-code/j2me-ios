@@ -1,8 +1,10 @@
 //! Network transport: Direct TCP, SOCKS5 (RFC 1928/1929), HTTP CONNECT proxy,
 //! and exact NSOVTIDOL rolling XOR cipher & packet framing (Class_dl.java / Class_fz.java).
 
-use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::io::{self, BufReader, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::shared::{ProxyEntry, ProxyKind};
@@ -279,6 +281,7 @@ pub fn test_proxy_connection(proxy: &ProxyEntry, target_host: &str, target_port:
 pub struct NsoTcpClient {
     stream: TcpStream,
     pub cipher: NsoCipher,
+    rx: Receiver<Result<NsoMessage, String>>,
 }
 
 impl NsoTcpClient {
@@ -314,9 +317,33 @@ impl NsoTcpClient {
         }
         cipher.install_key_from_handshake(reply.payload[1..1 + key_len].to_vec());
 
-        // Short read timeout so our event loop stays responsive for 30Hz physics & outgoing actions
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(25)));
-        Ok(Self { stream, cipher })
+        // CRITICAL FIX (exact Class_fz.java architecture):
+        // Dedicated blocking reader thread with BufReader so multi-segment 150KB packets
+        // (vData / vMap / vSkill / vItem / MAP_INFO) NEVER suffer partial-read timeout corruption!
+        let reader_stream = stream.try_clone()?;
+        let _ = reader_stream.set_read_timeout(Some(Duration::from_secs(90)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
+        let mut rx_cipher = cipher.clone();
+        let (tx, rx) = mpsc::channel();
+
+        thread::spawn(move || {
+            let mut br = BufReader::with_capacity(64 * 1024, reader_stream);
+            loop {
+                match rx_cipher.decode_frame(&mut br) {
+                    Ok(msg) => {
+                        if tx.send(Ok(msg)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e.to_string()));
+                        break;
+                    }
+                }
+            }
+        });
+
+        Ok(Self { stream, cipher, rx })
     }
 
     pub fn send(&mut self, msg: &NsoMessage) -> io::Result<()> {
@@ -326,11 +353,24 @@ impl NsoTcpClient {
     }
 
     pub fn try_recv(&mut self) -> io::Result<Option<NsoMessage>> {
-        match self.cipher.decode_frame(&mut self.stream) {
-            Ok(m) => Ok(Some(m)),
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => Ok(None),
-            Err(e) => Err(e),
+        match self.rx.try_recv() {
+            Ok(Ok(m)) => Ok(Some(m)),
+            Ok(Err(err)) => Err(io::Error::new(io::ErrorKind::BrokenPipe, err)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => {
+                Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Server đã đóng kết nối"))
+            }
         }
+    }
+
+    pub fn shutdown(&self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+impl Drop for NsoTcpClient {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
 
@@ -378,5 +418,61 @@ mod tests {
         let dec = rx.decode_frame(&mut cur).unwrap();
         assert_eq!(dec.cmd, -28);
         assert_eq!(dec.payload.len(), 70_000);
+    }
+
+    #[test]
+    fn test_blocking_reader_chunked_large_frame() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let raw_key = vec![0x3A, 0x71, 0xC5, 0x09, 0x4E];
+        let big_payload: Vec<u8> = (0..120_000).map(|i| (i % 251) as u8).collect();
+        let expected = big_payload.clone();
+
+        let srv = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut sc = NsoCipher::new();
+            let req = sc.decode_frame(&mut s).unwrap();
+            assert_eq!(req.cmd, CMD_GET_KEY);
+            // Send -27 key reply
+            let mut key_pl = vec![raw_key.len() as u8];
+            key_pl.extend_from_slice(&raw_key);
+            let kframe = sc.encode_frame(&NsoMessage { cmd: CMD_GET_KEY, payload: key_pl });
+            s.write_all(&kframe).unwrap();
+            s.flush().unwrap();
+            sc.install_key_from_handshake(raw_key);
+
+            // Send a 120KB -32 extended packet in slow 20KB chunks (would corrupt old 25ms timeout reader!)
+            let mut wire = Vec::with_capacity(big_payload.len() + 8);
+            wire.push(sc.write_byte(CMD_EXTENDED_FRAME as u8));
+            wire.push(sc.write_byte((-28i8) as u8));
+            for b in (big_payload.len() as u32).to_be_bytes() {
+                wire.push(sc.write_byte(b));
+            }
+            for &b in &big_payload {
+                wire.push(sc.write_byte(b));
+            }
+            for chunk in wire.chunks(20_000) {
+                s.write_all(chunk).unwrap();
+                s.flush().unwrap();
+                thread::sleep(Duration::from_millis(35));
+            }
+        });
+
+        let mut client = NsoTcpClient::connect_and_handshake("127.0.0.1", port, None, 4000).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut received = None;
+        while Instant::now() < deadline {
+            if let Some(m) = client.try_recv().unwrap() {
+                received = Some(m);
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let msg = received.expect("Must receive full 120KB chunked extended frame without corruption");
+        assert_eq!(msg.cmd, -28);
+        assert_eq!(msg.payload, expected);
+        client.shutdown();
+        let _ = srv.join();
     }
 }

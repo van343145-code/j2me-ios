@@ -576,6 +576,15 @@ impl HostRuntime {
             "exit_preview" => {
                 if let Some(w) = self.worlds.get_mut(&aid) { w.is_map_preview = false; }
             }
+            "toggle_flag" => {
+                if arg >= 0 && arg < 32 {
+                    let mask = 1u32 << (arg as u32);
+                    if let Some(a) = self.accounts.iter_mut().find(|x| x.id == aid) {
+                        a.config.flags ^= mask;
+                        self.persistence.save_accounts(&self.accounts);
+                    }
+                }
+            }
             "toggle_gdl" => self.gdl_mode = !self.gdl_mode,
             _ => {}
         }
@@ -677,12 +686,16 @@ impl HostRuntime {
 
         let mut o = String::with_capacity(12288);
         let cache_dir = self.persistence.root.join("cache").join("img");
+        let mob_cache_dir = self.persistence.root.join("cache").join("mob");
+        let srv_name = self.servers.iter().find(|s| s.id == acc.server_id).map(|s| s.name.as_str()).unwrap_or("NSO");
         o.push('{');
         o.push_str(&format!(
-            "\"account_id\":{},\"user\":\"{}\",\"auto\":{},\"gdl\":{},\"preview\":{},\"phase\":\"{}\",\"status\":\"{}\",\"ping\":{},\"rx\":{},\"tx\":{},\"img_cache\":\"{}\",",
-            acc.id, json_escape(&acc.user), acc.auto_enabled, self.gdl_mode, w.is_map_preview,
+            "\"account_id\":{},\"user\":\"{}\",\"server_name\":\"{}\",\"ver\":\"{}\",\"auto\":{},\"cfg_flags\":{},\"gdl\":{},\"preview\":{},\"phase\":\"{}\",\"status\":\"{}\",\"ping\":{},\"rx\":{},\"tx\":{},\"img_cache\":\"{}\",\"mob_cache\":\"{}\",",
+            acc.id, json_escape(&acc.user), json_escape(srv_name), acc.version.short_code(),
+            acc.auto_enabled, acc.config.flags, self.gdl_mode, w.is_map_preview,
             w.phase.as_str(), json_escape(&w.status_text), w.ping_ms, w.packets_rx, w.packets_tx,
-            json_escape(&cache_dir.to_string_lossy())
+            json_escape(&cache_dir.to_string_lossy()),
+            json_escape(&mob_cache_dir.to_string_lossy())
         ));
         o.push_str(&format!(
             "\"map_id\":{},\"map_name\":\"{}\",\"tile_id\":{},\"bg_id\":{},\"zone_id\":{},\"target_mob_id\":{},",

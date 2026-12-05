@@ -245,6 +245,7 @@ impl Persistence {
     pub fn new(root: &Path) -> Self {
         let _ = fs::create_dir_all(root);
         let _ = fs::create_dir_all(root.join("cache").join("img"));
+        let _ = fs::create_dir_all(root.join("cache").join("mob"));
         let _ = fs::create_dir_all(root.join("cache").join("data"));
         Self { root: root.to_path_buf() }
     }

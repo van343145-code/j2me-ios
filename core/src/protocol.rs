@@ -15,11 +15,14 @@ pub const CMD_ALERT_DIALOG: i8   = -26;
 pub const CMD_SERVER_INFO: i8    = -25;
 pub const CMD_SERVER_ADD_CHAT: i8 = -24;
 pub const CMD_CHAT_MAP: i8       = -23;
+pub const CMD_MAP_CLEAR: i8      = -19;
 pub const CMD_MAP_INFO: i8       = -18;
 pub const CMD_ENTER_WAYPOINT: i8 = -17;
 pub const CMD_PICK_ITEM: i8      = -14;
 pub const CMD_REVIVE_TOWN: i8    = -10;
 pub const CMD_REVIVE_HERE: i8    = -9;
+pub const CMD_MOB_LIVE: i8       = -4;
+pub const CMD_MOB_ATTACK_ME: i8  = -3;
 pub const CMD_MOB_HIT: i8        = -1;
 pub const CMD_PLAYER_DIE: i8     = 0;
 pub const CMD_MOVE: i8           = 1;
@@ -59,6 +62,7 @@ pub const SUB_UPDATE_SKILL: i8  = -120;
 pub const SUB_UPDATE_ITEM: i8   = -119;
 pub const SUB_SMALL_IMAGE: i8   = -115;
 pub const SUB_MAP_BIN: i8       = -109;
+pub const SUB_MOB_DATA: i8      = -108; // Exact Class_hj.ao() & Class_at.s offset 113a!
 pub const SUB_CLIENT_OK: i8     = -101; // Exact Class_hj.aa() = e[65] = -(0x1D ^ 0x78) = -101!
 
 // Sub-commands under CMD_SUB_COMMAND (-30)
@@ -146,24 +150,26 @@ impl<'a> NsoReader<'a> {
 
 // ======================= OUTGOING PACKET BUILDERS (Class_hj.java) =======================
 
-/// Exact Class_hj.g() (`CLIENT_INFO`, -29/-125) matching Teamobi & NSOVTIDOL byte-for-byte!
-/// NOTE: Class_hj.p(Class_cn.ab(), 25/76) is `==` (private-server only), NEVER written for Teamobi!
+/// Exact compiled NSOVTIDOL.jar `VTClientInfo.java` (`CLIENT_INFO`, -29/-125)!
+/// Verified byte-for-byte via javap on NSOVTIDOL.jar:
+/// clientType=1 (Java ME), zoom=1, gprs=false, 420x320, qwerty=false, touch=true,
+/// platform="", 0, 0, lang=0, provider=0, agent="0".
 pub fn build_client_info(_version: ProtocolVersion) -> NsoMessage {
     let mut w = NsoWriter::new();
     w.write_i8(SUB_CLIENT_INFO);
-    w.write_u8(0); // typeClient = 0 (J2ME/Mobile)
+    w.write_u8(1); // clientType = 1 (Java ME - VTClientInfo.java!)
     w.write_u8(1); // zoomLevel = 1 (x1 assets)
     w.write_bool(false); // isGPRS
-    w.write_i32(420); // screen width
-    w.write_i32(252); // screen height
+    w.write_i32(420); // screen width (NSOVTIDOL.jad)
+    w.write_i32(320); // screen height (NSOVTIDOL.jad)
     w.write_bool(false); // isQwerty
     w.write_bool(true); // isTouch
-    w.write_utf("j2me"); // microedition.platform
+    w.write_utf(""); // microedition.platform (VTClientInfo.java)
     w.write_u8(0); // 0
     w.write_i32(0); // 0
     w.write_u8(0); // Class_ah.ff (language = 0 VI)
-    w.write_i32(0); // Class_du.g (provider = 0)
-    w.write_utf(""); // Class_du.f (agent = "")
+    w.write_i32(0); // provider = 0
+    w.write_utf("0"); // agent = "0" (VTClientInfo.java)
     NsoMessage { cmd: CMD_NOT_LOGIN, payload: w.into_bytes() }
 }
 
@@ -216,6 +222,18 @@ pub fn build_request_map_bin(map_id: u8) -> NsoMessage {
     let mut w = NsoWriter::new();
     w.write_i8(SUB_MAP_BIN);
     w.write_u8(map_id);
+    NsoMessage { cmd: CMD_NOT_MAP, payload: w.into_bytes() }
+}
+
+/// Exact Class_hj.ao(mobTemplateId) = CMD_NOT_MAP (-28) sub -108 to fetch real online Mob PNG frames!
+pub fn build_request_mob_data(tid: i16, is_new_proto: bool) -> NsoMessage {
+    let mut w = NsoWriter::new();
+    w.write_i8(SUB_MOB_DATA);
+    if is_new_proto {
+        w.write_i16(tid);
+    } else {
+        w.write_u8(tid as u8);
+    }
     NsoMessage { cmd: CMD_NOT_MAP, payload: w.into_bytes() }
 }
 
@@ -471,6 +489,18 @@ pub fn parse_me_load_all(payload: &[u8], db: &crate::gamedata::GameDataDb) -> Op
         }
     }
 
+    // Exact Class_at.java lines 19400-19502: isHuman, isNhanBan + 4 short part overrides (fashion/mask/costume!)
+    if r.remaining() >= 10 {
+        let _is_human = r.read_bool();
+        let _is_nhan_ban = r.read_bool();
+        if let (Some(h_ov), Some(b_ov), Some(l_ov), Some(w_ov)) = (r.read_i16(), r.read_i16(), r.read_i16(), r.read_i16()) {
+            if h_ov >= 0 { head = h_ov; }
+            if b_ov >= 0 { body_part = b_ov; }
+            if l_ov >= 0 { leg_part = l_ov; }
+            if w_ov >= 0 { weapon_part = w_ov; }
+        }
+    }
+
     Some(ParsedMyCharAll {
         char_id, name, gender, head, body_part, leg_part, weapon_part, speed,
         level: 0, // populated from CharList or ME_LOAD_INFO/exp
@@ -639,6 +669,43 @@ pub fn parse_small_image(payload: &[u8]) -> Option<(i32, Vec<u8>)> {
     Some((img_id, bytes.to_vec()))
 }
 
+/// Parses CMD_NOT_MAP (-28) sub -108 Mob PNG frames response (Class_at.java lines 27596-27770).
+/// Layout: sub(-108), tid(i16), typeLoad(i8), frameCount(u8), then frameCount * [len(i32) + pngBytes].
+pub fn parse_mob_data(payload: &[u8]) -> Option<(i16, Vec<Vec<u8>>)> {
+    const PNG_SIG: &[u8; 4] = b"\x89PNG";
+    let mut r = NsoReader::new(payload);
+    if r.read_i8()? != SUB_MOB_DATA {
+        return None;
+    }
+    let tid = r.read_i16()?;
+    let _type_load = r.read_i8()?;
+    let count_byte = r.read_u8()? as usize;
+    let max_frames = count_byte.clamp(1, 16);
+    let mut frames = Vec::new();
+    for _ in 0..max_frames {
+        let Some(len_i32) = r.read_i32() else { break };
+        if len_i32 <= 8 || (len_i32 as usize) > r.remaining() {
+            break;
+        }
+        let Some(bytes) = r.read_bytes(len_i32 as usize) else { break };
+        if bytes.starts_with(PNG_SIG) {
+            frames.push(bytes.to_vec());
+        }
+    }
+    if frames.is_empty() {
+        // Fallback scan for embedded PNG signature inside special/boss mob packets
+        if let Some(pos) = payload.windows(4).position(|w| w == PNG_SIG) {
+            if pos >= 4 {
+                let len = i32::from_be_bytes([payload[pos - 4], payload[pos - 3], payload[pos - 2], payload[pos - 1]]);
+                if len > 8 && pos + (len as usize) <= payload.len() {
+                    frames.push(payload[pos..pos + len as usize].to_vec());
+                }
+            }
+        }
+    }
+    if frames.is_empty() { None } else { Some((tid, frames)) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,5 +822,43 @@ mod tests {
         assert_eq!(me.bag.len(), 1);
         assert_eq!(me.bag[0].quantity, 25);
         assert_eq!(me.weapon_part, 42);
+    }
+
+    #[test]
+    fn test_vtclientinfo_and_mob_png_parser() {
+        let ci = build_client_info(ProtocolVersion::V251);
+        assert_eq!(ci.cmd, CMD_NOT_LOGIN);
+        let mut r = NsoReader::new(&ci.payload);
+        assert_eq!(r.read_i8(), Some(SUB_CLIENT_INFO));
+        assert_eq!(r.read_u8(), Some(1)); // Java ME clientType=1 (VTClientInfo.java)
+        assert_eq!(r.read_u8(), Some(1)); // zoom=1
+        assert_eq!(r.read_bool(), Some(false));
+        assert_eq!(r.read_i32(), Some(420));
+        assert_eq!(r.read_i32(), Some(320));
+        assert_eq!(r.read_bool(), Some(false));
+        assert_eq!(r.read_bool(), Some(true));
+        assert_eq!(r.read_utf().as_deref(), Some(""));
+        assert_eq!(r.read_u8(), Some(0));
+        assert_eq!(r.read_i32(), Some(0));
+        assert_eq!(r.read_u8(), Some(0));
+        assert_eq!(r.read_i32(), Some(0));
+        assert_eq!(r.read_utf().as_deref(), Some("0"));
+
+        // Verify -28/-108 Mob PNG frame parsing
+        let fake_png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
+        let mut mw = NsoWriter::new();
+        mw.write_i8(SUB_MOB_DATA);
+        mw.write_i16(42); // mob tid=42
+        mw.write_i8(1); // typeLoad
+        mw.write_u8(2); // 2 frames
+        mw.write_i32(fake_png.len() as i32);
+        for &b in &fake_png { mw.write_u8(b); }
+        mw.write_i32(fake_png.len() as i32);
+        for &b in &fake_png { mw.write_u8(b); }
+
+        let (tid, frames) = parse_mob_data(&mw.into_bytes()).expect("Must parse -28/-108 Mob PNGs");
+        assert_eq!(tid, 42);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0], fake_png);
     }
 }

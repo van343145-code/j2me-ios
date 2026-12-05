@@ -371,6 +371,9 @@ struct AccountsScreen: View {
                 .buttonStyle(.bordered)
 
                 Button {
+                    if !acc.isRunning {
+                        bridge.startAccount(acc.id)
+                    }
                     bridge.openViewer(accountId: acc.id)
                 } label: {
                     Text("Xem Game")

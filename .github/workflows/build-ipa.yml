@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v1.2.0"
+          TAG="nsovtidol-qltk-v1.3.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v1.2.0 (.ipa) — Real Teamobi Login Fixed, 30Hz Class_kd Physics & Authentic NSO Game UI" \
-            --notes "Sửa triệt để đăng nhập vào game thật (khung gói lớn -32 Class_fz, CLIENT_INFO -29/-125 chuẩn Teamobi, xác nhận CLIENT_OK -28/-101 Class_hj.aa(), ME_LOAD_ALL -30/-127 chuẩn từng byte & hỗ trợ V217/V251), vật lý di chuyển 30Hz chuẩn Class_kd.java (chạy mượt, khinh công nhảy kép, rơi xuyên cầu, lội nước, nội suy 60 FPS), và giao diện Xem Game thật chuẩn Ninja School Online (parallax chân trời Class_ab + mặt trời/mây trôi, thác nước/dòng chảy động Class_is, HUD hd/topbar + EXP + mapborder/mini + hpp/mpp/arrow/skill/btnlBig0-1 + khung gỗ nâu vàng)."
+            --title "NSOVTIDOL QLTK iOS v1.3.0 (.ipa) — Blocking TCP Reader, Real Online Mob/Part Sprites & Exact NSOVTIDOL UI" \
+            --notes "Khắc phục triệt để lỗi đứt gói lớn khi đăng nhập trên Wi-Fi/4G bằng luồng đọc TCP blocking riêng giống Class_fz.java, gửi đúng VTClientInfo.java (clientType=1, 420x320, agent=0), tự động tải ảnh Quái (-28/-108) & SmallImage (-28/-115) trực tiếp từ server thật, xử lý quái hồi sinh (-4)/quái đánh (-3)/chuyển map (-19), sửa tỉ lệ zoom màn hình dọc (~14 tile), sửa sạch cắt ảnh nhân vật/hiệu ứng từ Big0/Big3, dựng chuẩn HUD topbar.png (Level + EXP% trong vòng tròn, thanh HP/MP đúng khe) và Menu Auto/Mod NSOVTIDOL ngay trong game."

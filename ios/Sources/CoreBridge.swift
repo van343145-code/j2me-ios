@@ -250,7 +250,10 @@ struct ViewerNpcDialogModel: Codable {
 struct ViewerSceneModel: Codable {
     let account_id: UInt32
     let user: String
+    let server_name: String
+    let ver: String
     let auto: Bool
+    let cfg_flags: UInt32
     let gdl: Bool
     let preview: Bool
     let phase: String
@@ -259,6 +262,7 @@ struct ViewerSceneModel: Codable {
     let rx: UInt64
     let tx: UInt64
     let img_cache: String
+    let mob_cache: String
     let map_id: Int
     let map_name: String
     let tile_id: Int

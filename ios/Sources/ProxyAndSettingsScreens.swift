@@ -236,7 +236,7 @@ struct SettingsScreen: View {
                     HStack {
                         Text("Phiên bản")
                         Spacer()
-                        Text("NSOVTIDOL QLTK v1.2.0 (Real Login + 30Hz Physics + Real HUD)").foregroundColor(.secondary)
+                        Text("NSOVTIDOL QLTK v1.3.0 (Blocking TCP + Real Mob/Part Data + Exact HUD)").foregroundColor(.secondary)
                     }
                     HStack {
                         Text("Bản đồ đã đóng gói")

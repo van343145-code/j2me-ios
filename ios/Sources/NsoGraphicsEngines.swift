@@ -42,7 +42,9 @@ final class NsoBitmapFont {
     private let spacing: Int
     private var glyphs: [Glyph] = []
     private var atlasCG: CGImage?
+    private var glyphCGs: [Int: CGImage] = [:]
     private var glyphImages: [Int: Image] = [:]
+    private var renderedCache: [String: UIImage] = [:]
     private var loaded = false
     private(set) var lineHeight: Int = 11
 
@@ -99,17 +101,77 @@ final class NsoBitmapFont {
         return total
     }
 
-    private func glyphImage(_ id: Int) -> Image? {
-        if let cached = glyphImages[id] { return cached }
+    private func glyphCG(_ id: Int) -> CGImage? {
+        if let cached = glyphCGs[id] { return cached }
         guard let cg = atlasCG, id >= 0, id < glyphs.count else { return nil }
         let g = glyphs[id]
         guard g.w > 0, g.h > 0 else { return nil }
         let rect = CGRect(x: g.x, y: g.y, width: g.w, height: g.h)
             .intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         guard rect.width >= 1, rect.height >= 1, let sub = cg.cropping(to: rect) else { return nil }
+        glyphCGs[id] = sub
+        return sub
+    }
+
+    private func glyphImage(_ id: Int) -> Image? {
+        if let cached = glyphImages[id] { return cached }
+        guard let sub = glyphCG(id) else { return nil }
         let im = Image(decorative: sub, scale: 1.0).interpolation(.none)
         glyphImages[id] = im
         return im
+    }
+
+    /// Renders a crisp 1x pixel-art UIImage of `text` using authentic `NSOVTIDOL.jar` bitmap font glyphs (cached!).
+    func renderUIImage(text: String, outline: NsoBitmapFont? = nil) -> UIImage? {
+        guard !text.isEmpty else { return nil }
+        let key = "\(outline?.pngName ?? "")|\(text)"
+        if let cached = renderedCache[key] { return cached }
+        ensureLoaded()
+        outline?.ensureLoaded()
+        guard !glyphs.isEmpty, atlasCG != nil else { return nil }
+
+        let pad = outline != nil ? 1 : 0
+        let totalW = max(1, measureWidth(text) + pad * 2)
+        let totalH = max(1, lineHeight + pad * 2)
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: totalW,
+            height: totalH,
+            bitsPerComponent: 8,
+            bytesPerRow: totalW * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .none
+
+        // Note: CoreGraphics Y=0 is at bottom, so flip Y by drawing at `totalH - y - gh`!
+        var curX = pad
+        for ch in text {
+            let id = charIndex[ch] ?? 0
+            guard id >= 0 && id < glyphs.count else { continue }
+            let g = glyphs[id]
+            if g.w > 0 && g.h > 0 {
+                let drawY = totalH - pad - g.h
+                if let outF = outline, let outCg = outF.glyphCG(id) {
+                    ctx.draw(outCg, in: CGRect(x: curX + 1, y: drawY, width: g.w, height: g.h))
+                    ctx.draw(outCg, in: CGRect(x: curX - 1, y: drawY, width: g.w, height: g.h))
+                    ctx.draw(outCg, in: CGRect(x: curX, y: drawY + 1, width: g.w, height: g.h))
+                    ctx.draw(outCg, in: CGRect(x: curX, y: drawY - 1, width: g.w, height: g.h))
+                }
+                if let fgCg = glyphCG(id) {
+                    ctx.draw(fgCg, in: CGRect(x: curX, y: drawY, width: g.w, height: g.h))
+                }
+            }
+            curX += g.w + spacing
+        }
+
+        guard let outCG = ctx.makeImage() else { return nil }
+        let ui = UIImage(cgImage: outCG, scale: 1.0, orientation: .up)
+        if renderedCache.count > 450 { renderedCache.removeAll(keepingCapacity: true) }
+        renderedCache[key] = ui
+        return ui
     }
 
     /// Draws authentic NSO bitmap pixel font directly onto `GraphicsContext`.
@@ -156,6 +218,31 @@ final class NsoBitmapFont {
                 }
             }
             curX += CGFloat(g.w + spacing) * scale
+        }
+    }
+}
+
+/// Crisp SwiftUI View rendering authentic `NSOVTIDOL.jar` bitmap pixel fonts (`Class_gx`) with `.interpolation(.none)`!
+struct NsoPixelText: View {
+    let text: String
+    var font: NsoBitmapFont = .tahoma7bWhite
+    var outline: NsoBitmapFont? = .tahoma7Black
+    var scale: CGFloat = 1.25
+    var fallbackColor: Color = .white
+
+    var body: some View {
+        if let ui = font.renderUIImage(text: text, outline: outline) {
+            Image(uiImage: ui)
+                .interpolation(.none)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: ui.size.width * scale, maxHeight: ui.size.height * scale)
+        } else {
+            Text(text)
+                .font(.system(size: 11 * scale, weight: .bold))
+                .foregroundColor(fallbackColor)
+                .shadow(color: .black, radius: 0, x: 1, y: 1)
+                .lineLimit(1)
         }
     }
 }
@@ -257,7 +344,8 @@ enum NsoBackgroundEngine {
         mapId: Int,
         now: TimeInterval,
         gdl: Bool,
-        scale: CGFloat
+        scale: CGFloat,
+        horizonVh: CGFloat? = nil
     ) {
         let cache = NsoAssetCache.shared
         context.drawLayer { (bgCtx: inout GraphicsContext) in
@@ -268,6 +356,7 @@ enum NsoBackgroundEngine {
             }
 
             let t = max(0, min(layers.count - 1, rawBgId))
+            let effH = horizonVh ?? vh
             bgCtx.fill(Path(CGRect(x: 0, y: 0, width: vw, height: vh)), with: .color(skyColor(t)))
 
             var imgs: [(Image, CGSize)?] = [nil, nil, nil, nil]
@@ -280,8 +369,8 @@ enum NsoBackgroundEngine {
             let h3 = imgs[3]?.1.height ?? 0
 
             // Exact Class_hk.a(int) Y-coordinate formulas (lines 756-864 of Class_hk.java)
-            var bd: CGFloat = vh - (h0 + h1 + h2) + 11
-            var bz: CGFloat = vh - h0
+            var bd: CGFloat = effH - (h0 + h1 + h2) + 11
+            var bz: CGFloat = effH - h0
             var bv: CGFloat = bz - h1
             var ch: CGFloat = bv - h2
             var ba: CGFloat = bv - h3 - 10
@@ -290,7 +379,7 @@ enum NsoBackgroundEngine {
 
             if t >= 2 && t <= 13 {
                 let (v1, v2, v3) = bgOverlapOffsets(t)
-                bk = vh - h0
+                bk = effH - h0
                 var acc = bk
                 if h1 > 0 { acc = acc - h1 + v1 }
                 cg = acc
@@ -298,22 +387,22 @@ enum NsoBackgroundEngine {
                 ba = acc
                 bd = acc
                 if h2 > 0 { ch = cg - h2 + v2 }
-                if t == 2 { bd = vh }
+                if t == 2 { bd = effH }
             }
 
             if t == 14 {
-                bk = vh - h0
+                bk = effH - h0
                 cg = bk - h1
             } else if t == 15 {
-                bk = vh - h0
+                bk = effH - h0
                 cg = bk - h1 + 100
             } else if t == 16 {
-                bk = vh - h0
+                bk = effH - h0
                 cg = bk - h1 + 100
             }
 
-            // Exact `var10` horizon shift (lines 801-827): anchors horizon cleanly to 2/3 of viewport height!
-            var var10: CGFloat = (t >= 2 && t <= 12) ? (2.0 * vh / 3.0 - cg) : (2.0 * vh / 3.0 - bv)
+            // Exact `var10` horizon shift (lines 801-827): anchors horizon cleanly to 2/3 of effective viewport height!
+            var var10: CGFloat = (t >= 2 && t <= 12) ? (2.0 * effH / 3.0 - cg) : (2.0 * effH / 3.0 - bv)
             if var10 < 0 { var10 = 0 }
             if mapId != 48 && mapId != 51 { bk += var10 }
             if t >= 2 && t <= 6 { cg += var10 }
@@ -324,8 +413,8 @@ enum NsoBackgroundEngine {
             ba += var10
 
             if t == 8 {
-                bk = vh - 50
-                cg = vh - 50
+                bk = effH - 50
+                cg = effH - 50
             }
             if t == 10 && h3 > 0 {
                 ba = ch - h3
@@ -421,19 +510,36 @@ enum NsoBackgroundEngine {
                 }
             }
 
-            // Authentic falling weather particles (`Class_eb` — autumn leaves `u/c1.png` on Orochi `bgId=9`, snowflakes `u/tuyet.png` on Snow `bgId=6`!)
+            // Extend bottom ground layer smoothly if `effH < vh` (tall screens) so there is never a sky band beneath the grass!
+            if effH < vh {
+                let bottomFillY = (t <= 1 ? bz : bk) + h0 - 2
+                if bottomFillY < vh {
+                    if let (im0, sz0) = imgs[0], sz0.height > 2 {
+                        let rawShift = -(camX / shifts[0]).truncatingRemainder(dividingBy: sz0.width)
+                        var bx = rawShift > 0 ? rawShift - sz0.width : rawShift
+                        while bx < vw + sz0.width {
+                            bgCtx.draw(im0, in: CGRect(x: bx, y: bottomFillY, width: sz0.width, height: vh - bottomFillY + 4))
+                            bx += sz0.width
+                        }
+                    }
+                }
+            }
+
+            // Authentic falling weather particles (`Class_eb` — autumn leaves `u/cobay.png` 16x40 [4 frames of 16x10] on Orochi `bgId=9`, snowflakes `u/tuyet.png` 5x15 [3 frames of 5x5] on Snow `bgId=6`!)
             if t == 9 {
-                if let leaf = cache.crop(subdir: "u", sheet: "c1", rect: CGRect(x: 0, y: 0, width: 12, height: 10), cacheKey: "weather_leaf") {
-                    for i in 0..<6 {
+                for i in 0..<7 {
+                    let frame = (Int(now * 6.0) + i) % 4
+                    if let leaf = cache.crop(subdir: "u", sheet: "cobay", rect: CGRect(x: 0, y: frame * 10, width: 16, height: 10), cacheKey: "cobay_\(frame)") {
                         let seed = Double(i) * 1.73 + 0.5
                         let px = CGFloat(((now * 16.0 + seed * 97.0)).truncatingRemainder(dividingBy: Double(vw + 40))) - 20
                         let py = CGFloat(((now * 22.0 + seed * 61.0)).truncatingRemainder(dividingBy: Double(vh + 30))) - 15
-                        bgCtx.draw(leaf, in: CGRect(x: px, y: py, width: 10, height: 8))
+                        bgCtx.draw(leaf, in: CGRect(x: px, y: py, width: 14, height: 9))
                     }
                 }
             } else if t == 6 {
-                if let snow = cache.crop(subdir: "u", sheet: "tuyet", rect: CGRect(x: 0, y: 0, width: 5, height: 5), cacheKey: "weather_snow") {
-                    for i in 0..<18 {
+                for i in 0..<18 {
+                    let frame = i % 3
+                    if let snow = cache.crop(subdir: "u", sheet: "tuyet", rect: CGRect(x: 0, y: frame * 5, width: 5, height: 5), cacheKey: "tuyet_\(frame)") {
                         let seed = Double(i) * 2.17 + 0.3
                         let px = CGFloat(((now * 10.0 + seed * 73.0 + sin(now + seed) * 12.0)).truncatingRemainder(dividingBy: Double(vw + 20)))
                         let py = CGFloat(((now * 26.0 + seed * 49.0)).truncatingRemainder(dividingBy: Double(vh + 20)))
@@ -656,6 +762,12 @@ final class NsoTileMapEngine {
                             }
                             continue
                         }
+                        if (tt & Self.T_TOPFALL) != 0 {
+                            if let twf = cache.waterFrame(sheet: "twtf", frame: wfFast) {
+                                context.draw(twf, in: CGRect(x: dx, y: dy, width: 24, height: 24))
+                            }
+                            continue
+                        }
                         if (tt & Self.T_WATERFLOW) != 0 || (tt & Self.T_UNDERWATER) != 0 {
                             let aboveT = tileType(map, c: c, r: r - 1)
                             if (aboveT & Self.T_WATERFALL) != 0 {
@@ -712,7 +824,7 @@ final class NsoTileMapEngine {
                                 } else {
                                     subV = 110
                                 }
-                                if let im = cache.tile(tileId: 2, index: subV + 1, dark: false) {
+                                if let im = cache.tile(tileId: 2, index: subV, dark: false) {
                                     context.draw(im, in: CGRect(x: dx, y: dy, width: 24, height: 24))
                                 }
                                 continue

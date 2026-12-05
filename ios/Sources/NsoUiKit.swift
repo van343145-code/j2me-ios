@@ -58,7 +58,9 @@ struct NsoScenicBackdrop: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { tl in
             Canvas { ctx, sz in
-                let scale: CGFloat = sz.width > sz.height ? max(1.2, sz.height / 320.0) : max(1.15, sz.width / 320.0)
+                let scale: CGFloat = sz.width > sz.height
+                    ? max(1.15, sz.height / 320.0)
+                    : max(1.35, sz.height / 370.0)
                 let vw = sz.width / scale
                 let vh = sz.height / scale
                 NsoBackgroundEngine.paint(
@@ -70,7 +72,8 @@ struct NsoScenicBackdrop: View {
                     mapId: 10,
                     now: tl.date.timeIntervalSince1970,
                     gdl: false,
-                    scale: scale
+                    scale: scale,
+                    horizonVh: min(vh, 330.0)
                 )
             }
         }
@@ -132,15 +135,25 @@ struct NsoCloudButton: View {
     var expand: Bool = false
     let action: () -> Void
 
+    private var pixelFont: NsoBitmapFont {
+        if let tc = textColor {
+            if tc == NsoPalette.onlineGreen { return .tahoma7bGreen }
+            if tc == .cyan { return .tahoma7bBlue }
+            if tc == .orange || tc == NsoPalette.yellowInput || tc == NsoPalette.goldTitle { return .tahoma7bYellow }
+            if tc != .white && tc != NsoPalette.creamText { return .tahoma7bRed }
+        }
+        return selected ? .tahoma7bYellow : .tahoma7bWhite
+    }
+
     var body: some View {
         Button(action: action) {
-            NsoOutlinedLabel(
-                text: title,
-                size: fontSize,
-                color: textColor ?? (selected ? NsoPalette.yellowInput : .white)
+            NsoPixelText(
+                text: title.replacingOccurrences(of: "·", with: "-"),
+                font: pixelFont,
+                outline: .tahoma7Black,
+                scale: max(0.92, fontSize / 10.0),
+                fallbackColor: textColor ?? (selected ? NsoPalette.yellowInput : .white)
             )
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
             .padding(.horizontal, 10)
             .frame(maxWidth: expand ? .infinity : nil)
             .frame(height: height)
@@ -159,11 +172,61 @@ struct NsoMenuPlateButton: View {
 
     var body: some View {
         Button(action: action) {
-            NsoWoodPanel(fillColor: highlighted ? NsoPalette.dwBtnFocus : NsoPalette.dwBtnFill, contentPadding: 8) {
-                NsoOutlinedLabel(text: title, size: 13, color: highlighted ? NsoPalette.yellowInput : .white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 2)
+            NsoWoodPanel(fillColor: highlighted ? NsoPalette.dwBtnFocus : NsoPalette.dwBtnFill, contentPadding: 7) {
+                NsoPixelText(
+                    text: title.replacingOccurrences(of: "·", with: "-"),
+                    font: highlighted ? .tahoma7bYellow : .tahoma7bWhite,
+                    outline: .tahoma7Black,
+                    scale: 1.25,
+                    fallbackColor: highlighted ? NsoPalette.yellowInput : .white
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: 19)
             }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Authentic `Class_fb` / `ZModForm` Square Amber-Cloud Tile (`hd/btnlBig0.png` & `hd/btnlBig1.png` 57x57 — `audit_zmod_page_0.png` & `audit_menu_popup.png` 1:1!)
+
+struct NsoBigCloudTile: View {
+    let title: String
+    var selected: Bool = false
+    var size: CGFloat = 62
+    let action: () -> Void
+
+    var body: some View {
+        let lines = title.split(separator: "\n").map(String.init)
+        Button(action: action) {
+            ZStack {
+                let name = selected ? "btnlBig1" : "btnlBig0"
+                if let ui = NsoAssetCache.shared.uiImage(subdir: "hd", name: name) {
+                    Image(uiImage: ui)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: size, height: size)
+                } else {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(selected ? NsoPalette.dwBtnFocus : NsoPalette.dwBtnFill)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(NsoPalette.rowFocusBorder, lineWidth: 1))
+                        .frame(width: size, height: size)
+                }
+                VStack(spacing: 2) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, ln in
+                        NsoPixelText(
+                            text: ln,
+                            font: .tahoma7Yellow,
+                            outline: .tahoma7Black,
+                            scale: size >= 60 ? 1.05 : 0.95,
+                            fallbackColor: NsoPalette.yellowInput
+                        )
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.bottom, 6)
+            }
+            .frame(width: size, height: size)
         }
         .buttonStyle(.plain)
     }
@@ -226,17 +289,20 @@ struct NsoWoodPanel<Content: View>: View {
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
                 if let badge = titleBadge {
-                    Text(badge)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(NsoPalette.goldTitle)
-                        .shadow(color: .black, radius: 0, x: 1, y: 1)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 3)
-                        .background(NsoPalette.badgeWood)
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(NsoPalette.badgeBorder, lineWidth: 1))
-                        .cornerRadius(5)
-                        .padding(.top, 9)
-                        .padding(.bottom, 4)
+                    NsoPixelText(
+                        text: badge.replacingOccurrences(of: "·", with: "-"),
+                        font: .tahoma7bYellow,
+                        outline: .tahoma7Black,
+                        scale: 1.2,
+                        fallbackColor: NsoPalette.goldTitle
+                    )
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 4)
+                    .background(NsoPalette.dwBtnFill)
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(NsoPalette.badgeBorder, lineWidth: 1))
+                    .cornerRadius(5)
+                    .padding(.top, 9)
+                    .padding(.bottom, 4)
                 }
                 content()
                     .padding(.horizontal, contentPadding)
@@ -300,10 +366,13 @@ struct NsoSectionHeader: View {
 
     var body: some View {
         HStack {
-            Text(title.uppercased())
-                .font(.system(size: 11, weight: .bold))
-                .foregroundColor(NsoPalette.goldTitle)
-                .shadow(color: .black, radius: 0, x: 1, y: 1)
+            NsoPixelText(
+                text: title.uppercased().replacingOccurrences(of: "·", with: "-"),
+                font: .tahoma7bYellow,
+                outline: .tahoma7Black,
+                scale: 1.08,
+                fallbackColor: NsoPalette.goldTitle
+            )
             Spacer()
         }
         .padding(.horizontal, 8)

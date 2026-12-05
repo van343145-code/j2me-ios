@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v1.5.0"
+          TAG="nsovtidol-qltk-v1.6.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v1.5.0 (.ipa) — 100% 519 Asset Gốc NSOVTIDOL.jar, Full Class_cs/Class_hk/Class_gx Graphics Engines & Kojin Scenic UI" \
-            --notes "Tích hợp đủ 519/519 asset gốc bóc trực tiếp từ NSOVTIDOL-v1.0.18.jar (tt.png logo chính hãng, 54 ảnh nền parallax bg/*, 20 font bitmap pixel font/*.png + font_data/*, 52 sprite Dark Mode dark_res/*, 114 effectdata/*, 161 bản đồ thật maps/*, hd/tf.png ô nhập gỗ chuẩn); port 1:1 thuật toán Class_hk (bầu trời, mặt trời, mây trôi, chồng lớp bgId 0..16, lá rơi map Orochi, tuyết rơi map tuyết), Class_cs.m/b/a (ghép vách ngầm dưới mặt nước, thác nước, cầu gỗ, kéo dài nền đất cuối map) và Class_gx (font bitmap pixel gốc trên HUD/tên nhân vật/sát thương); dựng lại giao diện Main QLTK, Login (Class_ff), Thêm Nick và Chọn Nhân Vật trên nền phong cảnh Làng Kojin sống động y hệt NSOVTIDOL Java + mở Xem 161 Map Thật (Offline) ngay cả khi chưa thêm tài khoản."
+            --title "NSOVTIDOL QLTK iOS v1.6.0 (.ipa) — Exact 1:1 Class_em Main Menu, Pixel Bitmap Fonts Everywhere, Full-Bleed GameScr, hd/right.png & Class_fb Menu" \
+            --notes "Học & dựng chuẩn xác 1:1 từ NSOVTIDOL-v1.0.18.jar đang chạy trên MicroEmulator: (1) Màn hình chính mở app giống hệt Class_em (real_1_menu.png) với nền trời/mặt trời/mây/núi/làng Kojin cân tỷ lệ cả màn dọc & ngang, logo tt.png và 5 bảng gỗ viền đá góc bạc xếp chồng; (2) Font chữ bitmap pixel gốc (NsoPixelText từ x1/font/*.png + font_data/*) phủ toàn bộ nút mây, menu, ZModForm và HUD; (3) Màn game Full-Bleed 100% không còn thanh gỗ che đáy, sửa nút đánh góc phải sang đúng vòng tomoe mây hd/right.png & hd/right2.png (50x50), thêm thanh menu ngang Class_fb bằng ô mây hd/btnlBig0.png (57x57) + lưới 4 cột ZModForm Menu Chức Năng; (4) Sửa lá thu rơi map Orochi dùng đúng u/cobay.png (4 frame), phi tiêu mục tiêu u/f.png (3 frame), đường chân trời parallax map luôn nổi đúng trên nền đất và sửa lệch 1 tile vách ngầm tileset 2 (Làng Tone/Haruna/Thác Sương)."

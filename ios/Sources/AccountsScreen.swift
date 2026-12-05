@@ -423,16 +423,25 @@ struct AddEditNickSheet: View {
             NsoScenicBackdrop(bgId: 0, scrollSpeed: 12.0, dimOpacity: 0.05)
 
             VStack(spacing: 8) {
-                // Top Class_ff Header (`[Vạn Trần Idol]` + `2.5.1`)
-                HStack {
-                    NsoOutlinedLabel(text: "[Vạn Trần Idol]", size: 12, color: NsoPalette.yellowInput)
-                    Spacer()
-                    NsoOutlinedLabel(
-                        text: verIdx == 0 ? "1.8.8" : (verIdx == 1 ? "2.1.7" : "2.5.1"),
-                        size: 11,
-                        color: .white,
-                        monospaced: true
+                // Exact `real_2_login.png` Top Class_ff Header (`[Vạn Trần Idol]` centered + `2.5.1` right!)
+                ZStack {
+                    NsoPixelText(
+                        text: "[Vạn Trần Idol]",
+                        font: .tahoma7bBlue,
+                        outline: .tahoma7Black,
+                        scale: 1.15,
+                        fallbackColor: .cyan
                     )
+                    HStack {
+                        Spacer()
+                        NsoPixelText(
+                            text: verIdx == 0 ? "1.8.8" : (verIdx == 1 ? "2.1.7" : "2.5.1"),
+                            font: .tahoma7Grey,
+                            outline: .tahoma7Black,
+                            scale: 1.05,
+                            fallbackColor: .white
+                        )
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 8)

@@ -5,122 +5,172 @@ struct ContentView: View {
     @StateObject private var bridge = CoreBridge()
     @StateObject private var bgKeeper = BackgroundKeeper()
 
-    @State private var selectedTab = 0
+    /// `nil` = Exact `real_1_menu.png` (`Class_em`) Main Menu over live Kojin scenery!
+    /// `0` = Tài khoản, `1` = Auto Setup (VTninjaPro), `2` = Proxy, `3` = Server & Nhật ký
+    @State private var activePanel: Int? = nil
+    @State private var showQuickLoginSheet = false
     @State private var isSleepOLED = false
     @State private var toastMsg: String?
 
     var body: some View {
-        let onlineCount = bridge.hostState?.online_count ?? 0
-        let totalCount = bridge.hostState?.accounts.count ?? 0
+        let state = bridge.hostState
+        let accounts = state?.accounts ?? []
+        let onlineCount = state?.online_count ?? 0
+        let totalCount = accounts.count
+        let firstServer = state?.servers.first
+        let serverLabel = firstServer?.name ?? "Kunai"
+        let serverIp = firstServer != nil ? "\(firstServer!.host):\(firstServer!.port)" : "nj4.teamobi.com:14444"
 
         ZStack {
-            // Exact `real_1_menu.png` Bright Animated Kojin Sky + Sun + Clouds + Mountains + Village + Rolling Green Hills!
-            NsoScenicBackdrop(bgId: 0, scrollSpeed: 10.0, dimOpacity: 0.08)
+            // Exact `real_1_menu.png` Live Animated Làng Kojin Sky + Sun + Clouds + Mountains + Village + Rolling Hills!
+            NsoScenicBackdrop(bgId: 0, scrollSpeed: 10.0, dimOpacity: activePanel == nil ? 0.0 : 0.16)
 
-            VStack(spacing: 6) {
-                // Top Official NSO (`tt.png` 108x62) + NSOVTIDOL Compact Banner
-                HStack(spacing: 8) {
-                    if let logo = NsoAssetCache.shared.uiImage(subdir: "", name: "tt")
-                        ?? NsoAssetCache.shared.uiImage(subdir: "u", name: "nso_logo") {
-                        Image(uiImage: logo)
-                            .interpolation(.none)
-                            .resizable()
-                            .frame(width: 66, height: 38)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        NsoOutlinedLabel(text: "[Vạn Trần Idol]", size: 13, color: NsoPalette.yellowInput)
-                        NsoOutlinedLabel(
-                            text: "Online: \(onlineCount)/\(totalCount) nick · v1.5.0",
-                            size: 10,
-                            color: onlineCount > 0 ? NsoPalette.onlineGreen : .white,
-                            monospaced: true
+            if activePanel == nil {
+                // MARK: - Exact 1:1 `real_1_menu.png` (`Class_em`) Main Menu
+                VStack(spacing: 0) {
+                    // Exact `Class_em.java:347` Top Status Overlay (`(Lite)` + `[Vạn Trần Idol]` + `Ip Server:`)
+                    ZStack(alignment: .top) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                NsoPixelText(
+                                    text: "(Lite) NSOVTIDOL v1.6.0",
+                                    font: .tahoma7White,
+                                    outline: .tahoma7Black,
+                                    scale: 1.05
+                                )
+                                NsoPixelText(
+                                    text: "Ip Server: \(serverIp) (Online: \(onlineCount)/\(totalCount))",
+                                    font: .tahoma7White,
+                                    outline: .tahoma7Black,
+                                    scale: 0.95
+                                )
+                            }
+                            Spacer()
+                        }
+
+                        NsoPixelText(
+                            text: "[Vạn Trần Idol]",
+                            font: .tahoma7bBlue,
+                            outline: .tahoma7Black,
+                            scale: 1.15,
+                            fallbackColor: .cyan
                         )
+                        .padding(.top, 1)
                     }
-                    Spacer(minLength: 4)
-                    NsoCloudButton(
-                        title: "161 Map",
-                        selected: true,
-                        fontSize: 10,
-                        height: 25
-                    ) {
-                        bridge.openOfflineMapViewer(mapId: 10)
-                    }
-                    NsoCloudButton(
-                        title: "OLED 0FPS",
-                        selected: false,
-                        textColor: NsoPalette.creamText,
-                        fontSize: 10,
-                        height: 25
-                    ) {
-                        isSleepOLED = true
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 4)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
 
-                // Authentic Silver-Cornered ZModForm Main Wood Frame (`hd/bd0.png` + `hd/bd1.png`)
-                // When 0 accounts on Tab 0, show exact `real_1_menu.png` full bright Kojin sky + stacked silver-cornered plates!
-                if selectedTab == 0 && totalCount == 0 {
-                    VStack(spacing: 6) {
-                        HStack(spacing: 5) {
-                            NsoCloudButton(title: "Tài khoản", selected: selectedTab == 0, fontSize: 11, height: 27, expand: true) {
-                                selectedTab = 0
+                    Spacer(minLength: 10)
+
+                    // Official Ninja School Online Logo (`tt.png` 108x62) sitting directly over drifting white clouds!
+                    NsoLogoHeader(scale: 1.35)
+                        .padding(.bottom, 10)
+
+                    // Exact `real_1_menu.png` 5 Tightly-Stacked `#3C1400` Silver-Cornered Mahogany Plates (`Class_em`)!
+                    VStack(spacing: 4) {
+                        if let firstAcc = accounts.first {
+                            NsoMenuPlateButton(
+                                title: "Chơi tiếp: \(firstAcc.char.isEmpty ? firstAcc.user : firstAcc.char)",
+                                highlighted: true
+                            ) {
+                                if !firstAcc.isRunning {
+                                    bridge.startAccount(firstAcc.id)
+                                }
+                                bridge.openViewer(accountId: firstAcc.id)
                             }
-                            NsoCloudButton(title: "Auto Setup", selected: selectedTab == 1, fontSize: 11, height: 27, expand: true) {
-                                selectedTab = 1
+                            NsoMenuPlateButton(title: "Danh sách Nick (\(onlineCount)/\(totalCount))", highlighted: false) {
+                                activePanel = 0
                             }
-                            NsoCloudButton(title: "Proxy", selected: selectedTab == 2, fontSize: 11, height: 27, expand: true) {
-                                selectedTab = 2
+                        } else {
+                            NsoMenuPlateButton(title: "Đăng nhập / Thêm Nick", highlighted: true) {
+                                showQuickLoginSheet = true
                             }
-                            NsoCloudButton(title: "Server", selected: selectedTab == 3, fontSize: 11, height: 27, expand: true) {
-                                selectedTab = 3
+                            NsoMenuPlateButton(title: "Quản Lý Tài Khoản (QLTK)", highlighted: false) {
+                                activePanel = 0
                             }
                         }
-                        .padding(.horizontal, 10)
 
-                        AccountsScreen(bridge: bridge, onToast: flashToast)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        NsoMenuPlateButton(title: "Vào Map Gốc (161 Map)", highlighted: false) {
+                            bridge.openOfflineMapViewer(mapId: 10)
+                        }
+
+                        NsoMenuPlateButton(title: "VTninjaPro (Auto Setup)", highlighted: false) {
+                            activePanel = 1
+                        }
+
+                        NsoMenuPlateButton(title: "Máy Chủ: \(serverLabel) - Proxy", highlighted: false) {
+                            activePanel = 3
+                        }
                     }
-                    .padding(.bottom, 4)
-                } else {
-                    NsoWoodPanel(titleBadge: "VTninjaPro · QLTK", contentPadding: 8) {
-                        VStack(spacing: 7) {
-                            // Top Cloud Tab Row (1:1 with ZModForm `Train | PK | Auto | VTninjaPro`!)
-                            HStack(spacing: 5) {
-                                NsoCloudButton(title: "Tài khoản", selected: selectedTab == 0, fontSize: 11, height: 27, expand: true) {
-                                    selectedTab = 0
+                    .frame(maxWidth: 256)
+                    .padding(.horizontal, 16)
+
+                    Spacer(minLength: 16)
+
+                    // Exact `real_1_menu.png` Bottom Corners Cloud Buttons (`hd/btnl.png`)
+                    HStack {
+                        NsoCloudButton(title: "OLED 0FPS", selected: false, fontSize: 11, height: 28) {
+                            isSleepOLED = true
+                        }
+                        Spacer()
+                        NsoCloudButton(title: "Đền Orochi [58]", selected: false, fontSize: 11, height: 28) {
+                            bridge.openOfflineMapViewer(mapId: 58)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+                }
+            } else {
+                // MARK: - Exact 1:1 `audit_zmod_page_0.png` / `audit_zmod_page_1.png` `ZModForm` Silver-Cornered Wood Panel
+                VStack(spacing: 0) {
+                    NsoWoodPanel(titleBadge: "VTninjaPro - QLTK", contentPadding: 8) {
+                        VStack(spacing: 6) {
+                            // Exact `ZModForm` Cloud Tab Row (`hd/btnl.png` & `hd/btnlf.png`)
+                            HStack(spacing: 4) {
+                                NsoCloudButton(title: "Tài khoản", selected: activePanel == 0, fontSize: 10.5, height: 26, expand: true) {
+                                    activePanel = 0
                                 }
-                                NsoCloudButton(title: "Auto Setup", selected: selectedTab == 1, fontSize: 11, height: 27, expand: true) {
-                                    selectedTab = 1
+                                NsoCloudButton(title: "Auto Setup", selected: activePanel == 1, fontSize: 10.5, height: 26, expand: true) {
+                                    activePanel = 1
                                 }
-                                NsoCloudButton(title: "Proxy", selected: selectedTab == 2, fontSize: 11, height: 27, expand: true) {
-                                    selectedTab = 2
+                                NsoCloudButton(title: "Proxy", selected: activePanel == 2, fontSize: 10.5, height: 26, expand: true) {
+                                    activePanel = 2
                                 }
-                                NsoCloudButton(title: "Server", selected: selectedTab == 3, fontSize: 11, height: 27, expand: true) {
-                                    selectedTab = 3
+                                NsoCloudButton(title: "Server", selected: activePanel == 3, fontSize: 10.5, height: 26, expand: true) {
+                                    activePanel = 3
                                 }
                             }
                             .padding(.top, 2)
 
-                            // Inner Framed Content Well
+                            // Exact `ZModForm.java:2141` Inner `#481E04` Bordered Content Well
                             ZStack {
-                                if selectedTab == 0 {
+                                if activePanel == 0 {
                                     AccountsScreen(bridge: bridge, onToast: flashToast)
-                                } else if selectedTab == 1 {
+                                } else if activePanel == 1 {
                                     GlobalConfigScreen(bridge: bridge, onToast: flashToast)
-                                } else if selectedTab == 2 {
+                                } else if activePanel == 2 {
                                     ProxyScreen(bridge: bridge, onToast: flashToast)
                                 } else {
                                     SettingsScreen(bridge: bridge, bgKeeper: bgKeeper, isSleepOLED: $isSleepOLED, onToast: flashToast)
                                 }
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(NsoPalette.panelWoodInner.opacity(0.92))
+                            .background(Color(red: 0x48 / 255.0, green: 0x1E / 255.0, blue: 0x04 / 255.0))
                             .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
+
+                            // Exact `ZModForm.java:2160` 2-Button Cloud Footer (`161 Map` | `Đóng`)
+                            HStack(spacing: 6) {
+                                NsoCloudButton(title: "Xem 161 Map Gốc", selected: true, fontSize: 11, height: 28, expand: true) {
+                                    bridge.openOfflineMapViewer(mapId: 10)
+                                }
+                                NsoCloudButton(title: "Đóng", selected: false, fontSize: 11, height: 28, expand: true) {
+                                    activePanel = nil
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, 6)
-                    .padding(.bottom, 4)
+                    .padding(.vertical, 6)
                 }
             }
 
@@ -131,20 +181,17 @@ struct ContentView: View {
                     .overlay(
                         VStack(spacing: 12) {
                             Circle().fill(Color.green).frame(width: 12, height: 12)
-                            Text("Chế độ treo nền tối OLED · 0 FPS")
-                                .font(.headline)
-                                .foregroundColor(NsoPalette.yellowInput)
+                            NsoPixelText(text: "Chế độ treo nền tối OLED - 0 FPS", font: .tahoma7bYellow, outline: .tahoma7Black, scale: 1.25)
                             if let s = bridge.hostState {
-                                Text("Đang chạy: \(s.online_count)/\(s.accounts.count) tài khoản")
-                                    .font(.caption.monospaced())
-                                    .foregroundColor(.gray)
+                                NsoPixelText(text: "Đang chạy: \(s.online_count)/\(s.accounts.count) tài khoản", font: .tahoma7White, outline: nil, scale: 1.15)
                             }
-                            Text(bgKeeper.isActive ? "Audio giữ nền: ĐANG BẬT" : "Audio giữ nền: TẮT")
-                                .font(.caption2)
-                                .foregroundColor(bgKeeper.isActive ? Color.green : Color.orange)
-                            Text("Chạm bất kỳ đâu để mở sáng")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                            NsoPixelText(
+                                text: bgKeeper.isActive ? "Audio giữ nền: ĐANG BẬT" : "Audio giữ nền: TẮT",
+                                font: bgKeeper.isActive ? .tahoma7bGreen : .tahoma7bRed,
+                                outline: nil,
+                                scale: 1.1
+                            )
+                            NsoPixelText(text: "Chạm bất kỳ đâu để mở sáng", font: .tahoma7Grey, outline: nil, scale: 1.05)
                                 .padding(.top, 16)
                         }
                     )
@@ -154,19 +201,35 @@ struct ContentView: View {
             // Authentic Cloud Toast Banner
             if let msg = toastMsg {
                 VStack {
-                    NsoOutlinedLabel(text: msg, size: 12, color: NsoPalette.yellowInput)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(NsoCloudBg(selected: true))
-                        .padding(.top, 46)
-                        .padding(.horizontal, 16)
+                    NsoPixelText(
+                        text: msg.replacingOccurrences(of: "·", with: "-"),
+                        font: .tahoma7bYellow,
+                        outline: .tahoma7Black,
+                        scale: 1.15,
+                        fallbackColor: NsoPalette.yellowInput
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(NsoCloudBg(selected: true))
+                    .padding(.top, 46)
+                    .padding(.horizontal, 16)
                     Spacer()
                 }
                 .allowsHitTesting(false)
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showQuickLoginSheet) {
+            AddEditNickSheet(
+                bridge: bridge,
+                editing: nil,
+                initialTab: 0,
+                onSaved: { msg in
+                    flashToast(msg)
+                    activePanel = 0
+                }
+            )
+        }
         .fullScreenCover(isPresented: $bridge.isViewerPresented) {
             GameViewScreen(bridge: bridge)
         }

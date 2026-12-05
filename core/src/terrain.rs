@@ -326,6 +326,10 @@ pub struct PhysicsBody {
 }
 
 impl PhysicsBody {
+    pub fn new(x: i32, y: i32) -> Self {
+        Self { x, y, vx: 0, vy: 0, dir: 1, on_ground: false }
+    }
+
     /// Step 1 tick of real NSO gravity, floor landing, wall collision, and step-up jumping!
     pub fn step(&mut self, map: &TileMap, move_dir: i8, want_jump: bool) -> bool {
         let mut hit_wall = false;
@@ -447,6 +451,14 @@ impl MapRegistry {
             }
         }
         Self { maps }
+    }
+
+    pub fn len(&self) -> usize {
+        self.maps.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.maps.is_empty()
     }
 
     pub fn get(&self, map_id: u16) -> Option<&TileMap> {

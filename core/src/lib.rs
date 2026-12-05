@@ -1,4 +1,9 @@
+pub mod bot;
 pub mod ffi;
-pub mod manager;
+pub mod host;
+pub mod net;
 pub mod protocol;
+pub mod session;
+pub mod shared;
 pub mod terrain;
+pub mod world;

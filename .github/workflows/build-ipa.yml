@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v0.2.0"
+          TAG="nsovtidol-qltk-v1.0.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v0.2.0 (.ipa)" \
-            --notes "Bản v0.2.0 tự động tương thích mọi độ phân giải iPhone (Portrait/Landscape), Cửa sổ Game giống bản Java thật (161 map thật từ NSOVTIDOL.jar, parallax 3 lớp, NPC/Quái/Boss, hiệu ứng skill Big3, nút bấm cảm ứng Analog & 5 ô chiêu Big4), Đăng nhập TCP 12 server thật (tự động chọn nhân vật) + Audio im lặng giữ chạy nền khi khóa màn hình."
+            --title "NSOVTIDOL QLTK iOS v1.0.0 (.ipa) — 5-Layer Real Engine" \
+            --notes "Viết lại toàn bộ theo kiến trúc 5 tầng (Shared / Core / Host / Viewer / iOS) từ source NSOVTIDOL của bạn: Xóa sạch acc giả SIM, lưu trữ bền vững tài khoản/server/proxy trên iPhone, giao thức thật đầy đủ (XOR -27, SOCKS5/HTTP Proxy, ClientInfo/Login, CharSelect, ME_LOAD_ALL, MAP_INFO đủ 6 header, Move/Attack/Pick/UseItem/ChangeZone/NPC/Chat/Revive), 4 Tab QLTK Responsive (Tài khoản, Cấu hình Auto 161 Map, Proxy, Cài đặt/Server) + GameViewScreen toàn màn hình gắn trực tiếp phiên thật + Audio chạy nền."

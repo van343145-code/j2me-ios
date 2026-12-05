@@ -405,11 +405,11 @@ public class SelectServerScr : mScreen, IActionListener
 				break;
 			}
 			doViewFAQ();
-			Service.gI().login("-1", "12345", "1.8.8");
+			Service.gI().login("-1", "12345", GameMidlet.VERSION);
 			break;
 		case 10001:
 			doViewFAQ();
-			Service.gI().login("-1", "12345", "1.8.8");
+			Service.gI().login("-1", "12345", GameMidlet.VERSION);
 			if (!unameChange.Equals(string.Empty))
 			{
 				uname = unameChange;
@@ -448,7 +448,7 @@ public class SelectServerScr : mScreen, IActionListener
 				RMS.saveRMSString("acc", uname);
 				RMS.saveRMSString("pass", pass);
 			}
-			Service.gI().login(uname, pass, "1.8.8");
+			Service.gI().login(uname, pass, GameMidlet.VERSION);
 			break;
 		case 20000:
 		case 20001:

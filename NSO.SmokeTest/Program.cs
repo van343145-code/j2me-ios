@@ -17,7 +17,7 @@ internal sealed class HeadlessTestBackend : INsoPlatformBackend
     public HeadlessTestBackend(string resRoot) { _resRoot = resRoot; }
 
     public int ScreenWidth => 1680;
-    public int ScreenHeight => 1040;
+    public int ScreenHeight => 1048;
     public string DeviceId => "TEST-DEVICE";
 
     private static (int w, int h) ReadPngDims(string path)
@@ -132,6 +132,15 @@ internal static class Program
         if (backend.DrawTexCalls != before)
             throw new Exception("HideGameUI failed to suppress PaintFrame!");
         Console.WriteLine("   0 FPS HideGameUI verified: 0 draw calls while TickLogic ran cleanly!");
+
+        // Verify QLTK bridge & server resolution & telemetry snapshot!
+        if (NsoQltkBridge.ResolveServerIndex("Kunai") != 0 || NsoQltkBridge.ResolveServerIndex("SV2") != 1 || NsoQltkBridge.ResolveServerIndex("12") != 11)
+            throw new Exception("QLTK ResolveServerIndex failed!");
+        for (int i = 0; i < 4; i++) global::Main.TickLogic();
+        var snap = NsoQltkBridge.GetSnapshot();
+        if (!snap.HideGameUI || snap.MapId != 10 || snap.ScreenName != "GameScr")
+            throw new Exception($"QLTK Snapshot mismatch: hide={snap.HideGameUI} map={snap.MapId} scr={snap.ScreenName}");
+        Console.WriteLine($"   QLTK Bridge verified: ver={GameMidlet.VERSION}, sv={snap.ServerName}, map={snap.MapId}, scr={snap.ScreenName}, hide={snap.HideGameUI}, logs={snap.RecentLogs.Length}");
 
         Console.WriteLine($"   Missing textures ({backend.MissingTextures.Count}): {string.Join(", ", backend.MissingTextures)}");
         Console.WriteLine($"   Missing raw ({backend.MissingRaw.Count}): {string.Join(", ", backend.MissingRaw)}");

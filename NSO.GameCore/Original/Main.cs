@@ -100,6 +100,7 @@ public class Main : MonoBehaviour
 				SMS.update();
 				Net.update();
 				Sound.update();
+				NsoPlatform.NsoQltkBridge.TickInsideGameLock();
 			}
 			catch (Exception ex)
 			{

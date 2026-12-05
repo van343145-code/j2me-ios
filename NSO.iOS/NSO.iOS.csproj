@@ -5,9 +5,9 @@
     <SupportedOSPlatformVersion>14.0</SupportedOSPlatformVersion>
     <RuntimeIdentifier>ios-arm64</RuntimeIdentifier>
     <ApplicationId>com.vantranidol.nso.iosorig</ApplicationId>
-    <ApplicationTitle>Ninja School iOS</ApplicationTitle>
-    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
-    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationTitle>NSO iOS QLTK</ApplicationTitle>
+    <ApplicationDisplayVersion>1.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>2</ApplicationVersion>
     <AssemblyName>NinjaSchooliOS</AssemblyName>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>

@@ -577,7 +577,7 @@ public class LoginScr : mScreen, IActionListener
 			GameCanvas.connect(4);
 			GameCanvas.startWaitDlg(mResources.LOGGING);
 			Service.gI().setClientType();
-			Service.gI().login(text, text2, "1.8.8");
+			Service.gI().login(text, text2, GameMidlet.VERSION);
 			isLoggingIn = true;
 			savePass(text, text2);
 			focus = 0;
@@ -800,7 +800,7 @@ public class LoginScr : mScreen, IActionListener
 				mFont.tahoma_7_white.drawString(g, currentTip[i], GameCanvas.w / 2, tfUser.y - 15 + 10 * i, 2, mFont.tahoma_7_grey);
 			}
 		}
-		string st = "1.8.8";
+		string st = GameMidlet.VERSION;
 		if (isLoggingIn)
 		{
 			st = Session_ME.strRecvByteCount;

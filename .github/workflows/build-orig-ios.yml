@@ -123,11 +123,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nso-ios-original-v1.0.0"
+          TAG="nso-ios-original-v1.1.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NinjaSchool-iOS-Original.ipa \
             --prerelease \
-            --title "Ninja School iOS Original v1.0.0 (.ipa) — All 164 Official TeaMobi iOS C# Files Running Natively on .NET 10 iOS + 552 4x HD Assets + 0 FPS Hide-UI" \
-            --notes "Bản test chạy trực tiếp TOÀN BỘ 164 file mã nguồn C# của bản Ninja School iOS gốc TeaMobi (GameCanvas, GameScr, LoginScr, SelectServerScr, SelectCharScr, CreateCharScr, TileMap, Char, Mob, Npc, Effect, DataSkillEff, Arrow, Paint, mFont, Menu, Dialog, Chat, GamePad, Controller, Service, Session_ME) biên dịch thẳng sang ARM64 native bằng .NET 10 iOS + CoreGraphics + trọn bộ 552 tài nguyên 4x Retina HD (8.30 MB) + 12 máy chủ TeaMobi thật + nút [Ẩn UI · 0 FPS] tắt hẳn CADisplayLink về 0 FPS GPU trong khi luồng game 30Hz, TCP socket và Silent Audio giữ nền vẫn hoạt động 100%."
+            --title "Ninja School iOS Original + QLTK Portrait v1.1.0 (.ipa) — Màn Hình Dọc + Đấu Nối QLTK + 164 File Gốc + 552 Asset 4x HD + Ẩn UI 0 FPS" \
+            --notes "Bản v1.1.0 chuyển sang giao diện Màn Hình Dọc (Portrait) đấu trực tiếp với QLTK (Quản Lý Tài Khoản): phía trên là khung game Ninja School iOS gốc chạy 164 file C# TeaMobi + 552 asset 4x Retina HD (có nút Phóng to / Thu gọn và Ẩn UI · 0 FPS tắt hẳn CADisplayLink về 0 FPS GPU thu gọn còn thanh trạng thái 52pt), phía dưới là bảng QLTK lưu nhiều tài khoản, nhập loạt user|pass|server|slot, đăng nhập 1 chạm tự chọn server + tự chọn nhân vật + Auto Reconnect + đổi khu / chat map + log trực tiếp."

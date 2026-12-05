@@ -267,11 +267,16 @@ namespace NsoIosApp
             try
             {
                 bool connected = global::Session_ME.gI().isConnected();
-                string srv = !string.IsNullOrEmpty(global::GameMidlet.IP) ? $"{global::GameMidlet.IP}:{global::GameMidlet.PORT}" : "Chưa chọn";
+                string ip = global::GameMidlet.IP;
+                int port = global::GameMidlet.PORT;
+                string srv = !string.IsNullOrEmpty(ip) ? $"{ip}:{port}" : "Chưa chọn";
                 string scr = global::GameCanvas.currentScreen?.GetType().Name ?? "Loading";
                 var me = global::Char.getMyChar();
+                string mapName = global::TileMap.mapName;
+                int mapId = global::TileMap.mapID;
+                int zoneId = global::TileMap.zoneID;
                 string charLine = (me != null && !string.IsNullOrEmpty(me.cName))
-                    ? $"Nhân vật: {me.cName} (Lv.{me.clevel})  |  HP: {me.cHP}/{me.cMaxHP}  MP: {me.cMP}/{me.cMaxMP}\nMap: {global::TileMap.mapName} [{global::TileMap.mapID}] · Khu {global::TileMap.zoneID} · XY: ({me.cx}, {me.cy})"
+                    ? $"Nhân vật: {me.cName} (Lv.{me.clevel})  |  HP: {me.cHP}/{me.cMaxHP}  MP: {me.cMP}/{me.cMaxMP}\nMap: {mapName} [{mapId}] · Khu {zoneId} · XY: ({me.cx}, {me.cy})"
                     : $"Màn hình hiện tại: {scr}";
                 _oledInfoLabel.Text =
                     $"TCP Socket: {(connected ? "ĐANG HOẠT ĐỘNG" : "CHỜ KẾT NỐI")}  ({srv})\n" +

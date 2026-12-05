@@ -14,24 +14,37 @@ struct ContentView: View {
         let totalCount = bridge.hostState?.accounts.count ?? 0
 
         ZStack {
-            NsoPalette.screenBg.ignoresSafeArea()
+            // Exact `real_1_menu.png` Bright Animated Kojin Sky + Sun + Clouds + Mountains + Village + Rolling Green Hills!
+            NsoScenicBackdrop(bgId: 0, scrollSpeed: 10.0, dimOpacity: 0.08)
 
             VStack(spacing: 6) {
-                // Top Official NSO + NSOVTIDOL Compact Banner
+                // Top Official NSO (`tt.png` 108x62) + NSOVTIDOL Compact Banner
                 HStack(spacing: 8) {
-                    if let logo = NsoAssetCache.shared.uiImage(subdir: "u", name: "nso_logo") {
+                    if let logo = NsoAssetCache.shared.uiImage(subdir: "", name: "tt")
+                        ?? NsoAssetCache.shared.uiImage(subdir: "u", name: "nso_logo") {
                         Image(uiImage: logo)
                             .interpolation(.none)
                             .resizable()
-                            .frame(width: 66, height: 37)
+                            .frame(width: 66, height: 38)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        NsoOutlinedLabel(text: "[NSOVTIDOL QLTK]", size: 13, color: NsoPalette.yellowInput)
-                        Text("Online: \(onlineCount)/\(totalCount) nick · v1.4.0")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundColor(onlineCount > 0 ? NsoPalette.onlineGreen : NsoPalette.mutedCream)
+                        NsoOutlinedLabel(text: "[Vạn Trần Idol]", size: 13, color: NsoPalette.yellowInput)
+                        NsoOutlinedLabel(
+                            text: "Online: \(onlineCount)/\(totalCount) nick · v1.5.0",
+                            size: 10,
+                            color: onlineCount > 0 ? NsoPalette.onlineGreen : .white,
+                            monospaced: true
+                        )
                     }
                     Spacer(minLength: 4)
+                    NsoCloudButton(
+                        title: "161 Map",
+                        selected: true,
+                        fontSize: 10,
+                        height: 25
+                    ) {
+                        bridge.openOfflineMapViewer(mapId: 10)
+                    }
                     NsoCloudButton(
                         title: "OLED 0FPS",
                         selected: false,
@@ -46,9 +59,9 @@ struct ContentView: View {
                 .padding(.top, 4)
 
                 // Authentic Silver-Cornered ZModForm Main Wood Frame (`hd/bd0.png` + `hd/bd1.png`)
-                NsoWoodPanel(titleBadge: "VTninjaPro · QLTK", contentPadding: 8) {
-                    VStack(spacing: 7) {
-                        // Top Cloud Tab Row (1:1 with ZModForm `Train | PK | Auto | VTninjaPro`!)
+                // When 0 accounts on Tab 0, show exact `real_1_menu.png` full bright Kojin sky + stacked silver-cornered plates!
+                if selectedTab == 0 && totalCount == 0 {
+                    VStack(spacing: 6) {
                         HStack(spacing: 5) {
                             NsoCloudButton(title: "Tài khoản", selected: selectedTab == 0, fontSize: 11, height: 27, expand: true) {
                                 selectedTab = 0
@@ -63,27 +76,52 @@ struct ContentView: View {
                                 selectedTab = 3
                             }
                         }
-                        .padding(.top, 2)
+                        .padding(.horizontal, 10)
 
-                        // Inner Framed Content Well
-                        ZStack {
-                            if selectedTab == 0 {
-                                AccountsScreen(bridge: bridge, onToast: flashToast)
-                            } else if selectedTab == 1 {
-                                GlobalConfigScreen(bridge: bridge, onToast: flashToast)
-                            } else if selectedTab == 2 {
-                                ProxyScreen(bridge: bridge, onToast: flashToast)
-                            } else {
-                                SettingsScreen(bridge: bridge, bgKeeper: bgKeeper, isSleepOLED: $isSleepOLED, onToast: flashToast)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(NsoPalette.panelWoodInner)
-                        .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
+                        AccountsScreen(bridge: bridge, onToast: flashToast)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+                    .padding(.bottom, 4)
+                } else {
+                    NsoWoodPanel(titleBadge: "VTninjaPro · QLTK", contentPadding: 8) {
+                        VStack(spacing: 7) {
+                            // Top Cloud Tab Row (1:1 with ZModForm `Train | PK | Auto | VTninjaPro`!)
+                            HStack(spacing: 5) {
+                                NsoCloudButton(title: "Tài khoản", selected: selectedTab == 0, fontSize: 11, height: 27, expand: true) {
+                                    selectedTab = 0
+                                }
+                                NsoCloudButton(title: "Auto Setup", selected: selectedTab == 1, fontSize: 11, height: 27, expand: true) {
+                                    selectedTab = 1
+                                }
+                                NsoCloudButton(title: "Proxy", selected: selectedTab == 2, fontSize: 11, height: 27, expand: true) {
+                                    selectedTab = 2
+                                }
+                                NsoCloudButton(title: "Server", selected: selectedTab == 3, fontSize: 11, height: 27, expand: true) {
+                                    selectedTab = 3
+                                }
+                            }
+                            .padding(.top, 2)
+
+                            // Inner Framed Content Well
+                            ZStack {
+                                if selectedTab == 0 {
+                                    AccountsScreen(bridge: bridge, onToast: flashToast)
+                                } else if selectedTab == 1 {
+                                    GlobalConfigScreen(bridge: bridge, onToast: flashToast)
+                                } else if selectedTab == 2 {
+                                    ProxyScreen(bridge: bridge, onToast: flashToast)
+                                } else {
+                                    SettingsScreen(bridge: bridge, bgKeeper: bgKeeper, isSleepOLED: $isSleepOLED, onToast: flashToast)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(NsoPalette.panelWoodInner.opacity(0.92))
+                            .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 4)
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 4)
             }
 
             // OLED Black Sleep Screen (0 FPS GPU while background Rust sessions keep running!)

@@ -109,7 +109,7 @@ struct ProxyScreen: View {
         }
         .sheet(isPresented: $showAddProxy) {
             ZStack {
-                NsoPalette.screenBg.ignoresSafeArea()
+                NsoScenicBackdrop(bgId: 0, scrollSpeed: 8.0, dimOpacity: 0.25)
                 NsoWoodPanel(titleBadge: "Thêm Proxy Mới", contentPadding: 12) {
                     VStack(alignment: .leading, spacing: 8) {
                         NsoRecessedInput(placeholder: "Tên gợi nhớ (VD: Proxy VNPT 1)", text: $pName)
@@ -244,9 +244,9 @@ struct SettingsScreen: View {
 
                 NsoSectionHeader(title: "Thông tin bản dựng")
                 NsoEntryRow {
-                    NsoOutlinedLabel(text: "NSOVTIDOL QLTK v1.4.0 (Build 7)", size: 11, color: NsoPalette.goldTitle)
+                    NsoOutlinedLabel(text: "NSOVTIDOL QLTK v1.5.0 (Build 8)", size: 11, color: NsoPalette.goldTitle)
                     Spacer()
-                    Text("\(state?.map_count ?? 161) Map · Full ZMod UI")
+                    Text("519 Asset Gốc · \(state?.map_count ?? 161) Map")
                         .font(.system(size: 10))
                         .foregroundColor(NsoPalette.creamText)
                 }
@@ -255,7 +255,7 @@ struct SettingsScreen: View {
         }
         .sheet(isPresented: $showAddServer) {
             ZStack {
-                NsoPalette.screenBg.ignoresSafeArea()
+                NsoScenicBackdrop(bgId: 0, scrollSpeed: 8.0, dimOpacity: 0.25)
                 NsoWoodPanel(titleBadge: "Thêm Máy Chủ NSO", contentPadding: 12) {
                     VStack(alignment: .leading, spacing: 8) {
                         NsoRecessedInput(placeholder: "Tên máy chủ (VD: NSO Test)", text: $sName)

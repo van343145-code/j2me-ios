@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v1.4.0"
+          TAG="nsovtidol-qltk-v1.5.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v1.4.0 (.ipa) — Exact MicroEmulator ZModForm UI, Lv.98 Dynamic 3-Frame Parts & Non-Overlapping Portrait/Landscape HUD" \
-            --notes "Dựng lại toàn bộ QLTK + Login + Chọn Nhân Vật + GameScr chuẩn 1:1 theo NSOVTIDOL trên MicroEmulator: khung gỗ đính góc bạc hd/bd0.png + hd/bd1.png, nút mây 9-slice hd/btnl.png & hd/btnlf.png, công tắc hổ phách ZModForm, logo Ninja School Online gốc; sửa resolve_small_img 255x255 & cắt strip động 3-frame (height > 35) cho trang bị/vũ khí Lv cao (-28/-115); gỡ bỏ hoàn toàn hộp thoại quảng cáo CMD 38 Avatar Musik; chỉ hiện thanh máu trên quái đang chọn/TA/TL/Boss (Class_ci.java); tách bàn điều khiển gỗ bên dưới màn hình dọc (không đè lên quái/mặt nước cuối map) kèm nút Xoay Ngang 420x320."
+            --title "NSOVTIDOL QLTK iOS v1.5.0 (.ipa) — 100% 519 Asset Gốc NSOVTIDOL.jar, Full Class_cs/Class_hk/Class_gx Graphics Engines & Kojin Scenic UI" \
+            --notes "Tích hợp đủ 519/519 asset gốc bóc trực tiếp từ NSOVTIDOL-v1.0.18.jar (tt.png logo chính hãng, 54 ảnh nền parallax bg/*, 20 font bitmap pixel font/*.png + font_data/*, 52 sprite Dark Mode dark_res/*, 114 effectdata/*, 161 bản đồ thật maps/*, hd/tf.png ô nhập gỗ chuẩn); port 1:1 thuật toán Class_hk (bầu trời, mặt trời, mây trôi, chồng lớp bgId 0..16, lá rơi map Orochi, tuyết rơi map tuyết), Class_cs.m/b/a (ghép vách ngầm dưới mặt nước, thác nước, cầu gỗ, kéo dài nền đất cuối map) và Class_gx (font bitmap pixel gốc trên HUD/tên nhân vật/sát thương); dựng lại giao diện Main QLTK, Login (Class_ff), Thêm Nick và Chọn Nhân Vật trên nền phong cảnh Làng Kojin sống động y hệt NSOVTIDOL Java + mở Xem 161 Map Thật (Offline) ngay cả khi chưa thêm tài khoản."

@@ -33,25 +33,27 @@ struct AccountsScreen: View {
                 : [GridItem(.flexible())]
 
             VStack(spacing: 6) {
-                // Sub-tabs row (`Tất cả | Online | Offline` + `+ Thêm Nick`)
-                HStack(spacing: 5) {
-                    NsoCloudButton(title: "Tất cả (\(allAccs.count))", selected: filterMode == 0, fontSize: 10.5, height: 25, expand: true) {
-                        filterMode = 0
+                // Sub-tabs row (`Tất cả | Online | Offline` + `+ Thêm Nick`) — hidden during clean `real_1_menu.png` onboarding!
+                if !allAccs.isEmpty {
+                    HStack(spacing: 5) {
+                        NsoCloudButton(title: "Tất cả (\(allAccs.count))", selected: filterMode == 0, fontSize: 10.5, height: 25, expand: true) {
+                            filterMode = 0
+                        }
+                        NsoCloudButton(title: "Online (\(onlineCount))", selected: filterMode == 1, fontSize: 10.5, height: 25, expand: true) {
+                            filterMode = 1
+                        }
+                        NsoCloudButton(title: "Offline (\(offlineCount))", selected: filterMode == 2, fontSize: 10.5, height: 25, expand: true) {
+                            filterMode = 2
+                        }
+                        NsoCloudButton(title: "+ Thêm", selected: true, fontSize: 11, height: 25) {
+                            editingAccount = nil
+                            addSheetInitialTab = 0
+                            showAddSheet = true
+                        }
                     }
-                    NsoCloudButton(title: "Online (\(onlineCount))", selected: filterMode == 1, fontSize: 10.5, height: 25, expand: true) {
-                        filterMode = 1
-                    }
-                    NsoCloudButton(title: "Offline (\(offlineCount))", selected: filterMode == 2, fontSize: 10.5, height: 25, expand: true) {
-                        filterMode = 2
-                    }
-                    NsoCloudButton(title: "+ Thêm", selected: true, fontSize: 11, height: 25) {
-                        editingAccount = nil
-                        addSheetInitialTab = 0
-                        showAddSheet = true
-                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 6)
                 }
-                .padding(.horizontal, 6)
-                .padding(.top, 6)
 
                 // Batch Control Strip (when accounts exist)
                 if !allAccs.isEmpty {
@@ -134,43 +136,46 @@ struct AccountsScreen: View {
         }
     }
 
-    // Authentic Class_em (`nsovtidol_boot_6.png`) Main Menu style onboarding — zero fake accounts!
+    // Exact `real_1_menu.png` (`Class_em`) Main Menu style over Kojin scenery — zero fake accounts!
     private var emptyOnboardingView: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             Spacer()
-            NsoLogoHeader(scale: 1.15, subtitle: "[Vạn Trần Idol · QLTK Multi-Account]")
+            NsoLogoHeader(scale: 1.25, subtitle: "[Vạn Trần Idol · NSOVTIDOL QLTK]")
 
-            VStack(spacing: 8) {
-                NsoWoodPanel(contentPadding: 10) {
-                    VStack(spacing: 8) {
-                        NsoOutlinedLabel(text: "Chưa có tài khoản nào trong danh sách", size: 12, color: NsoPalette.goldTitle)
-                        Text("Kết nối TCP trực tiếp tới 12 máy chủ Ninja School Online thật (Kunai, Katana, Bokken, Shuriken, Tessen...).")
-                            .font(.system(size: 11))
-                            .foregroundColor(NsoPalette.creamText)
-                            .multilineTextAlignment(.center)
-
-                        NsoCloudButton(title: "Thêm Tài Khoản Thật", selected: true, fontSize: 12.5, height: 32, expand: true) {
-                            editingAccount = nil
-                            addSheetInitialTab = 0
-                            showAddSheet = true
-                        }
-                        NsoCloudButton(title: "Nhập Hàng Loạt (user|pass)", selected: false, fontSize: 12, height: 30, expand: true) {
-                            editingAccount = nil
-                            addSheetInitialTab = 1
-                            showAddSheet = true
-                        }
-                    }
+            VStack(spacing: 6) {
+                NsoMenuPlateButton(title: "Thêm Tài Khoản Thật", highlighted: true) {
+                    editingAccount = nil
+                    addSheetInitialTab = 0
+                    showAddSheet = true
+                }
+                NsoMenuPlateButton(title: "Nhập Hàng Loạt (user|pass)", highlighted: false) {
+                    editingAccount = nil
+                    addSheetInitialTab = 1
+                    showAddSheet = true
+                }
+                NsoMenuPlateButton(title: "Xem 161 Map Thật (Offline)", highlighted: false) {
+                    bridge.openOfflineMapViewer(mapId: 10)
+                }
+                NsoMenuPlateButton(title: "Xem Đền Orochi [Map 58]", highlighted: false) {
+                    bridge.openOfflineMapViewer(mapId: 58)
                 }
             }
-            .frame(maxWidth: 340)
+            .frame(maxWidth: 260)
             .padding(.horizontal, 16)
+
+            Text("Kết nối TCP trực tiếp tới 12 máy chủ NSO thật · 519 asset gốc từ NSOVTIDOL.jar")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(NsoPalette.creamText)
+                .shadow(color: .black, radius: 0, x: 1, y: 1)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
             Spacer()
         }
     }
 
     private var groupAssignSheet: some View {
         ZStack {
-            NsoPalette.screenBg.ignoresSafeArea()
+            NsoScenicBackdrop(bgId: 0, scrollSpeed: 8.0, dimOpacity: 0.28)
             VStack(spacing: 14) {
                 NsoWoodPanel(titleBadge: "Ghép Nhóm PT", contentPadding: 12) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -414,16 +419,20 @@ struct AddEditNickSheet: View {
         let selectedServer = servers.first(where: { $0.id == serverId })
 
         ZStack {
-            Color.black.ignoresSafeArea()
+            // Exact `real_2_login.png` Bright Animated Kojin Sky + Sun + Clouds + Mountains + Village + Hills!
+            NsoScenicBackdrop(bgId: 0, scrollSpeed: 12.0, dimOpacity: 0.05)
 
             VStack(spacing: 8) {
                 // Top Class_ff Header (`[Vạn Trần Idol]` + `2.5.1`)
                 HStack {
                     NsoOutlinedLabel(text: "[Vạn Trần Idol]", size: 12, color: NsoPalette.yellowInput)
                     Spacer()
-                    Text(verIdx == 0 ? "1.8.8" : (verIdx == 1 ? "2.1.7" : "2.5.1"))
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.gray)
+                    NsoOutlinedLabel(
+                        text: verIdx == 0 ? "1.8.8" : (verIdx == 1 ? "2.1.7" : "2.5.1"),
+                        size: 11,
+                        color: .white,
+                        monospaced: true
+                    )
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 8)
@@ -628,7 +637,7 @@ struct NickDetailSheet: View {
         let acc = bridge.hostState?.accounts.first(where: { $0.id == accountId })
 
         ZStack {
-            NsoPalette.screenBg.ignoresSafeArea()
+            NsoScenicBackdrop(bgId: 0, scrollSpeed: 8.0, dimOpacity: 0.28)
 
             VStack(spacing: 8) {
                 NsoWoodPanel(titleBadge: acc != nil ? "Cài Đặt · \(acc!.user)" : "Cài Đặt Nick", contentPadding: 10) {

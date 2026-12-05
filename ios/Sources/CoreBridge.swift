@@ -305,16 +305,18 @@ struct NsoMapEntry: Identifiable {
     let name: String
 
     static let popular: [NsoMapEntry] = [
-        .init(id: 1, name: "Trường Hirosaki"),
         .init(id: 10, name: "Làng Kojin"),
-        .init(id: 17, name: "Làng Sanzu"),
+        .init(id: 58, name: "Sân sau đền Orochi"),
         .init(id: 22, name: "Làng Tone"),
         .init(id: 27, name: "Làng Haruna"),
+        .init(id: 72, name: "Thác Sương"),
+        .init(id: 1, name: "Trường Hirosaki"),
+        .init(id: 17, name: "Làng Sanzu"),
         .init(id: 32, name: "Làng Chakumi"),
         .init(id: 38, name: "Rừng Đào"),
         .init(id: 43, name: "Làng Echigo"),
         .init(id: 48, name: "Làng Oshin"),
-        .init(id: 72, name: "Thác Sương"),
+        .init(id: 70, name: "Đồi Tuyết"),
         .init(id: 2, name: "Đồi Hoa"),
         .init(id: 3, name: "Khu Rừng Rậm"),
         .init(id: 11, name: "Cánh Đồng"),
@@ -325,7 +327,6 @@ struct NsoMapEntry: Identifiable {
         .init(id: 50, name: "Cổng Hang"),
         .init(id: 60, name: "Đỉnh Núi"),
         .init(id: 65, name: "Thung Lũng"),
-        .init(id: 70, name: "Đồi Tuyết"),
         .init(id: 91, name: "Hang 35"),
         .init(id: 94, name: "Hang 45"),
         .init(id: 105, name: "Hang 55"),
@@ -422,6 +423,18 @@ final class CoreBridge: ObservableObject {
         refreshViewer()
         viewerTimer?.invalidate()
         // 30Hz (33ms) matching exact Class_kd.java NSO tick rate!
+        viewerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            self?.refreshViewer()
+        }
+    }
+
+    func openOfflineMapViewer(mapId: UInt16 = 10) {
+        nso_viewer_bind(UInt32.max)
+        nso_viewer_preview_map(mapId, 0, 255)
+        isViewerPresented = true
+        refreshHost()
+        refreshViewer()
+        viewerTimer?.invalidate()
         viewerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             self?.refreshViewer()
         }

@@ -1,33 +1,38 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Exact NSOVTIDOL / ZModForm.java Palette & Pixel-Art Sprite Helpers
+// MARK: - Exact `NSOVTIDOL-v1.0.18.jar` (`Class_dw.java` + `ZModForm.java`) Palette
 
 enum NsoPalette {
-    // Exact hex colors extracted from ZModForm.java & Class_dw.java & Class_ff.java
-    static let screenBg       = Color(red: 0.08, green: 0.04, blue: 0.01) // #140A03
-    static let panelWood      = Color(red: 0.42, green: 0.18, blue: 0.04) // #6B2D0B (Class_dw wood body)
-    static let panelWoodInner = Color(red: 0.36, green: 0.15, blue: 0.03) // #5B2608
-    static let sectionFill    = Color(red: 0.235, green: 0.078, blue: 0.0) // #3C1400 (ZModForm e.info)
-    static let sectionBorder  = Color(red: 0.612, green: 0.447, blue: 0.251) // #9C7240
-    static let rowFill        = Color(red: 0.329, green: 0.129, blue: 0.016) // #542104 (ZModForm entry)
-    static let rowFocusFill   = Color(red: 0.471, green: 0.235, blue: 0.071) // #783C12
-    static let rowBorder      = Color(red: 0.549, green: 0.361, blue: 0.180) // #8C5C2E
-    static let rowFocusBorder = Color(red: 1.000, green: 0.812, blue: 0.314) // #FFCF50
-    static let inputWell      = Color(red: 0.215, green: 0.095, blue: 0.035) // #371809 (Class_ff recessed field)
+    // Verified directly from `MicroRealCapture` dump (`nso_exact_tables.txt`)!
+    static let dwPanelFill    = Color(red: 0x64 / 255.0, green: 0x22 / 255.0, blue: 0x00 / 255.0) // 0x642200 (Class_dw.d)
+    static let dwBtnFill      = Color(red: 0x3C / 255.0, green: 0x14 / 255.0, blue: 0x00 / 255.0) // 0x3C1400 (Class_dw.b)
+    static let dwBtnFocus     = Color(red: 0x92 / 255.0, green: 0x32 / 255.0, blue: 0x00 / 255.0) // 0x923200 (Class_dw.c)
+    static let dwOrange       = Color(red: 0xE8 / 255.0, green: 0x4F / 255.0, blue: 0x00 / 255.0) // 0xE84F00 (Class_dw.e)
+    static let dwSilverRim    = Color(red: 0xD4 / 255.0, green: 0xD4 / 255.0, blue: 0xD4 / 255.0) // 0xD4D4D4 (Class_dw.g[19])
+    static let dwInnerRim     = Color(red: 0x57 / 255.0, green: 0x49 / 255.0, blue: 0x49 / 255.0) // 0x574949 (Class_dw.g[20])
+
+    static let screenBg       = Color(red: 0.08, green: 0.04, blue: 0.01)
+    static let panelWood      = dwPanelFill
+    static let panelWoodInner = Color(red: 0.34, green: 0.13, blue: 0.02)
+    static let sectionFill    = dwBtnFill                                                          // 0x3C1400 (ZModForm e.info)
+    static let sectionBorder  = Color(red: 0x9C / 255.0, green: 0x72 / 255.0, blue: 0x40 / 255.0) // 0x9C7240
+    static let rowFill        = Color(red: 0x54 / 255.0, green: 0x21 / 255.0, blue: 0x04 / 255.0) // 0x542104 (ZModForm entry)
+    static let rowFocusFill   = Color(red: 0x78 / 255.0, green: 0x3C / 255.0, blue: 0x12 / 255.0) // 0x783C12
+    static let rowBorder      = Color(red: 0x8C / 255.0, green: 0x5C / 255.0, blue: 0x2E / 255.0) // 0x8C5C2E
+    static let rowFocusBorder = Color(red: 1.000, green: 0.812, blue: 0.314)                       // 0xFFCF50
+    static let inputWell      = Color(red: 0.215, green: 0.095, blue: 0.035)
     static let inputBorder    = Color(red: 0.340, green: 0.180, blue: 0.090)
-    static let yellowInput    = Color(red: 1.000, green: 0.910, blue: 0.260) // #FFE842 (Class_ff yellow text)
-    static let goldTitle      = Color(red: 1.000, green: 0.780, blue: 0.180) // #FFC72E (VTninjaPro header)
+    static let yellowInput    = Color(red: 1.000, green: 0.910, blue: 0.220)                       // Class_ff yellow input text
+    static let goldTitle      = Color(red: 1.000, green: 0.800, blue: 0.180)
     static let creamText      = Color(red: 0.980, green: 0.940, blue: 0.840)
     static let mutedCream     = Color(red: 0.820, green: 0.720, blue: 0.560)
-    static let stoneLight     = Color(red: 0.740, green: 0.740, blue: 0.740) // Silver stone border
-    static let stoneDark      = Color(red: 0.320, green: 0.320, blue: 0.320)
-    static let badgeWood      = Color(red: 0.250, green: 0.100, blue: 0.020)
+    static let badgeWood      = Color(red: 0.240, green: 0.090, blue: 0.015)
     static let badgeBorder    = Color(red: 0.840, green: 0.660, blue: 0.380)
-    static let onlineGreen    = Color(red: 0.320, green: 0.920, blue: 0.360)
+    static let onlineGreen    = Color(red: 0.320, green: 0.940, blue: 0.360)
 }
 
-// MARK: - Orientation Switcher (1-tap Landscape 420x320 <-> Portrait!)
+// MARK: - Orientation Switcher (1-tap Landscape 420x320 <-> Portrait)
 
 enum NsoOrientationHelper {
     static func setLandscape(_ landscape: Bool) {
@@ -43,7 +48,38 @@ enum NsoOrientationHelper {
     }
 }
 
-// MARK: - Outlined Crisp Text (matching Class_gx.i / Class_gx.j black outline)
+// MARK: - Authentic Animated Kojin Sky + Sun + Clouds + Mountains + Village + Rolling Green Hills Backdrop (`real_1_menu.png` & `real_2_login.png` 1:1!)
+
+struct NsoScenicBackdrop: View {
+    var bgId: Int = 0
+    var scrollSpeed: Double = 14.0
+    var dimOpacity: Double = 0.0
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { tl in
+            Canvas { ctx, sz in
+                let scale: CGFloat = sz.width > sz.height ? max(1.2, sz.height / 320.0) : max(1.15, sz.width / 320.0)
+                let vw = sz.width / scale
+                let vh = sz.height / scale
+                NsoBackgroundEngine.paint(
+                    context: &ctx,
+                    vw: vw,
+                    vh: vh,
+                    camX: CGFloat(tl.date.timeIntervalSince1970 * scrollSpeed),
+                    bgId: bgId,
+                    mapId: 10,
+                    now: tl.date.timeIntervalSince1970,
+                    gdl: false,
+                    scale: scale
+                )
+            }
+        }
+        .ignoresSafeArea()
+        .overlay(Color.black.opacity(dimOpacity).ignoresSafeArea())
+    }
+}
+
+// MARK: - Crisp Outlined Text
 
 struct NsoOutlinedLabel: View {
     let text: String
@@ -80,12 +116,9 @@ struct NsoCloudBg: View {
                 .interpolation(.none)
                 .resizable()
         } else {
-            RoundedRectangle(cornerRadius: 5)
-                .fill(selected ? Color(red: 0.53, green: 0.38, blue: 0.09) : Color(red: 0.38, green: 0.15, blue: 0.0))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(selected ? NsoPalette.rowFocusBorder : NsoPalette.sectionBorder, lineWidth: 1)
-                )
+            RoundedRectangle(cornerRadius: 4)
+                .fill(selected ? NsoPalette.dwBtnFocus : NsoPalette.dwBtnFill)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? NsoPalette.rowFocusBorder : NsoPalette.sectionBorder, lineWidth: 1))
         }
     }
 }
@@ -112,6 +145,25 @@ struct NsoCloudButton: View {
             .frame(maxWidth: expand ? .infinity : nil)
             .frame(height: height)
             .background(NsoCloudBg(selected: selected))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Authentic `Class_em` Stacked Silver-Cornered Wood Menu Plate Button (`real_1_menu.png` 1:1!)
+
+struct NsoMenuPlateButton: View {
+    let title: String
+    var highlighted: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            NsoWoodPanel(fillColor: highlighted ? NsoPalette.dwBtnFocus : NsoPalette.dwBtnFill, contentPadding: 8) {
+                NsoOutlinedLabel(text: title, size: 13, color: highlighted ? NsoPalette.yellowInput : .white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 2)
+            }
         }
         .buttonStyle(.plain)
     }
@@ -162,10 +214,11 @@ struct NsoAmberSwitch: View {
     }
 }
 
-// MARK: - Authentic Class_dw.java Silver-Cornered Wood Panel (`hd/bd0.png` 4 corners + `hd/bd1.png` crown!)
+// MARK: - Exact `Class_dw.a` Triple-Pixel Silver-Cornered Wood Panel (`0x642200` + `#000000/#D4D4D4/#574949` + `hd/bd0.png` + `hd/bd1.png`!)
 
 struct NsoWoodPanel<Content: View>: View {
     var titleBadge: String? = nil
+    var fillColor: Color = NsoPalette.dwPanelFill
     var contentPadding: CGFloat = 10
     @ViewBuilder var content: () -> Content
 
@@ -180,10 +233,7 @@ struct NsoWoodPanel<Content: View>: View {
                         .padding(.horizontal, 18)
                         .padding(.vertical, 3)
                         .background(NsoPalette.badgeWood)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5)
-                                .stroke(NsoPalette.badgeBorder, lineWidth: 1)
-                        )
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(NsoPalette.badgeBorder, lineWidth: 1))
                         .cornerRadius(5)
                         .padding(.top, 9)
                         .padding(.bottom, 4)
@@ -194,46 +244,48 @@ struct NsoWoodPanel<Content: View>: View {
                     .padding(.bottom, contentPadding)
             }
             .frame(maxWidth: .infinity)
-            .background(NsoPalette.panelWood)
+            .background(fillColor)
+            // Exact Class_dw.java:107-112 crisp triple pixel border: Black outer -> 0xD4D4D4 silver -> 0x574949 inner!
             .overlay(
                 Rectangle()
-                    .strokeBorder(NsoPalette.stoneDark, lineWidth: 3)
+                    .stroke(Color.black, lineWidth: 1)
                     .overlay(
                         Rectangle()
-                            .inset(by: 1.5)
-                            .stroke(NsoPalette.stoneLight, lineWidth: 1.2)
+                            .inset(by: 1)
+                            .stroke(NsoPalette.dwSilverRim, lineWidth: 1)
+                    )
+                    .overlay(
+                        Rectangle()
+                            .inset(by: 2)
+                            .stroke(NsoPalette.dwInnerRim, lineWidth: 1)
                     )
             )
 
-            // 4 Silver-Stone Corners (`hd/bd0.png` 24x13) + Top Center Crown (`hd/bd1.png` 56x8)
+            // Exact 4 Silver-Stone Corners (`hd/bd0.png` 24x13) + Top Center Crown (`hd/bd1.png` 56x8)
             GeometryReader { geo in
                 let bd0 = NsoAssetCache.shared.uiImage(subdir: "hd", name: "bd0")
                 let bd1 = NsoAssetCache.shared.uiImage(subdir: "hd", name: "bd1")
                 if let c = bd0 {
-                    // Top-Left
                     Image(uiImage: c).interpolation(.none).resizable()
                         .frame(width: 24, height: 13)
-                        .position(x: 11, y: 5.5)
-                    // Top-Right (flip X)
+                        .position(x: 10, y: 4.5)
                     Image(uiImage: c).interpolation(.none).resizable()
                         .frame(width: 24, height: 13)
                         .scaleEffect(x: -1, y: 1)
-                        .position(x: geo.size.width - 11, y: 5.5)
-                    // Bottom-Left (flip Y)
+                        .position(x: geo.size.width - 10, y: 4.5)
                     Image(uiImage: c).interpolation(.none).resizable()
                         .frame(width: 24, height: 13)
                         .scaleEffect(x: 1, y: -1)
-                        .position(x: 11, y: geo.size.height - 5.5)
-                    // Bottom-Right (flip X & Y)
+                        .position(x: 10, y: geo.size.height - 4.5)
                     Image(uiImage: c).interpolation(.none).resizable()
                         .frame(width: 24, height: 13)
                         .scaleEffect(x: -1, y: -1)
-                        .position(x: geo.size.width - 11, y: geo.size.height - 5.5)
+                        .position(x: geo.size.width - 10, y: geo.size.height - 4.5)
                 }
                 if let crown = bd1 {
                     Image(uiImage: crown).interpolation(.none).resizable()
                         .frame(width: 56, height: 8)
-                        .position(x: geo.size.width * 0.5, y: 2.5)
+                        .position(x: geo.size.width * 0.5, y: 2.0)
                 }
             }
             .allowsHitTesting(false)
@@ -241,7 +293,7 @@ struct NsoWoodPanel<Content: View>: View {
     }
 }
 
-// MARK: - Authentic ZModForm Section Header & Row Containers
+// MARK: - Authentic ZModForm Section Header & Entry Row
 
 struct NsoSectionHeader: View {
     let title: String
@@ -280,67 +332,87 @@ struct NsoEntryRow<Content: View>: View {
     }
 }
 
-// MARK: - Authentic Class_ff Recessed Input Fields (Dark Wood Well + Yellow Text)
+// MARK: - Exact `Class_dw.a(g, focused, ...)` Authentic `hd/tf.png` (`29x162`, 6 slices of `29x27`) Input Box (`real_2_login.png` 1:1!)
+
+struct NsoTfBoxBackground: View {
+    var focused: Bool = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let baseY: CGFloat = focused ? 81 : 0
+            let leftIm = NsoAssetCache.shared.cropUIImage(subdir: "hd", sheet: "tf", rect: CGRect(x: 0, y: baseY, width: 29, height: 27), cacheKey: "tf_l_\(focused)")
+            let midIm  = NsoAssetCache.shared.cropUIImage(subdir: "hd", sheet: "tf", rect: CGRect(x: 0, y: baseY + 27, width: 29, height: 27), cacheKey: "tf_m_\(focused)")
+            let rightIm = NsoAssetCache.shared.cropUIImage(subdir: "hd", sheet: "tf", rect: CGRect(x: 0, y: baseY + 54, width: 29, height: 27), cacheKey: "tf_r_\(focused)")
+
+            if let l = leftIm, let m = midIm, let r = rightIm {
+                let capW: CGFloat = min(22, geo.size.width * 0.25)
+                HStack(spacing: 0) {
+                    Image(uiImage: l).interpolation(.none).resizable().frame(width: capW, height: geo.size.height)
+                    Image(uiImage: m).interpolation(.none).resizable().frame(maxWidth: .infinity, maxHeight: geo.size.height)
+                    Image(uiImage: r).interpolation(.none).resizable().frame(width: capW, height: geo.size.height)
+                }
+            } else {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(NsoPalette.inputWell)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(NsoPalette.inputBorder, lineWidth: 1))
+            }
+        }
+    }
+}
 
 struct NsoRecessedInput: View {
     let placeholder: String
     @Binding var text: String
     var keyboard: UIKeyboardType = .default
+    var focused: Bool = false
 
     var body: some View {
         ZStack(alignment: .leading) {
             if text.isEmpty {
                 Text(placeholder)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(NsoPalette.mutedCream.opacity(0.6))
-                    .padding(.horizontal, 10)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(NsoPalette.mutedCream.opacity(0.65))
+                    .padding(.horizontal, 12)
             }
             TextField("", text: $text)
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 13.5, weight: .bold))
                 .foregroundColor(NsoPalette.yellowInput)
                 .keyboardType(keyboard)
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
         }
-        .background(NsoPalette.inputWell)
-        .overlay(
-            RoundedRectangle(cornerRadius: 4)
-                .stroke(NsoPalette.inputBorder, lineWidth: 1.2)
-        )
-        .cornerRadius(4)
+        .frame(minHeight: 34)
+        .background(NsoTfBoxBackground(focused: focused || !text.isEmpty))
     }
 }
 
 struct NsoRecessedSecureInput: View {
     let placeholder: String
     @Binding var text: String
+    var focused: Bool = false
 
     var body: some View {
         ZStack(alignment: .leading) {
             if text.isEmpty {
                 Text(placeholder)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(NsoPalette.mutedCream.opacity(0.6))
-                    .padding(.horizontal, 10)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(NsoPalette.mutedCream.opacity(0.65))
+                    .padding(.horizontal, 12)
             }
             SecureField("", text: $text)
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 13.5, weight: .bold))
                 .foregroundColor(NsoPalette.yellowInput)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
         }
-        .background(NsoPalette.inputWell)
-        .overlay(
-            RoundedRectangle(cornerRadius: 4)
-                .stroke(NsoPalette.inputBorder, lineWidth: 1.2)
-        )
-        .cornerRadius(4)
+        .frame(minHeight: 34)
+        .background(NsoTfBoxBackground(focused: focused || !text.isEmpty))
     }
 }
 
-// MARK: - Official Ninja School Online Pixel Logo Header (`u/nso_logo.png`)
+// MARK: - Official Ninja School Online Logo (`tt.png` 108x62 straight from `NSOVTIDOL.jar`!)
 
 struct NsoLogoHeader: View {
     var scale: CGFloat = 1.0
@@ -348,11 +420,12 @@ struct NsoLogoHeader: View {
 
     var body: some View {
         VStack(spacing: 3) {
-            if let logo = NsoAssetCache.shared.uiImage(subdir: "u", name: "nso_logo") {
+            if let logo = NsoAssetCache.shared.uiImage(subdir: "", name: "tt")
+                ?? NsoAssetCache.shared.uiImage(subdir: "u", name: "nso_logo") {
                 Image(uiImage: logo)
                     .interpolation(.none)
                     .resizable()
-                    .frame(width: 121 * scale, height: 68 * scale)
+                    .frame(width: 108 * scale, height: 62 * scale)
             } else {
                 NsoOutlinedLabel(text: "NINJA SCHOOL ONLINE", size: 18, color: NsoPalette.goldTitle)
             }

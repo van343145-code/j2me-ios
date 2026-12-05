@@ -216,7 +216,7 @@ struct MapPickerSheet: View {
             }
 
         ZStack {
-            NsoPalette.screenBg.ignoresSafeArea()
+            NsoScenicBackdrop(bgId: 0, scrollSpeed: 8.0, dimOpacity: 0.25)
             VStack(spacing: 8) {
                 NsoWoodPanel(titleBadge: "Chọn Map (161 Bản Đồ Thật)", contentPadding: 10) {
                     VStack(spacing: 8) {

@@ -14,6 +14,8 @@ use crate::shared::{
 use crate::terrain::MapRegistry;
 use crate::world::{LiveWorld, OutgoingAction, PendingInteract, SessionPhase};
 
+pub const PREVIEW_ACCOUNT_ID: u32 = u32::MAX;
+
 pub struct HostRuntime {
     pub persistence: Persistence,
     pub maps: MapRegistry,
@@ -23,6 +25,7 @@ pub struct HostRuntime {
     pub proxies: Vec<ProxyEntry>,
     pub global_config: GameplayConfig,
     pub worlds: HashMap<u32, LiveWorld>,
+    pub preview_world: LiveWorld,
     pub action_queues: HashMap<u32, Vec<OutgoingAction>>,
     pub session_gens: HashMap<u32, u64>,
     pub viewed_account_id: Option<u32>,
@@ -113,6 +116,15 @@ impl HostRuntime {
             worlds.insert(a.id, w);
         }
 
+        let mut preview_world = LiveWorld::default();
+        preview_world.char_name = "VTninjaPro".into();
+        preview_world.level = 98;
+        preview_world.hp = 10756;
+        preview_world.max_hp = 10756;
+        preview_world.mp = 8098;
+        preview_world.max_mp = 8098;
+        preview_world.is_map_preview = true;
+
         let mut rt = Self {
             persistence,
             maps,
@@ -122,6 +134,7 @@ impl HostRuntime {
             proxies,
             global_config,
             worlds,
+            preview_world,
             action_queues: HashMap::new(),
             session_gens: HashMap::new(),
             viewed_account_id: None,
@@ -368,34 +381,59 @@ impl HostRuntime {
 
     // ======================= VIEWER INTERACTIVE ENGINE =======================
 
+    fn viewed_world(&self, aid: u32) -> Option<&LiveWorld> {
+        if aid == PREVIEW_ACCOUNT_ID {
+            Some(&self.preview_world)
+        } else {
+            self.worlds.get(&aid)
+        }
+    }
+
+    fn viewed_world_mut(&mut self, aid: u32) -> Option<&mut LiveWorld> {
+        if aid == PREVIEW_ACCOUNT_ID {
+            Some(&mut self.preview_world)
+        } else {
+            self.worlds.get_mut(&aid)
+        }
+    }
+
     pub fn bind_viewer(&mut self, account_id: Option<u32>) {
         self.viewed_account_id = account_id;
     }
 
+    /// Exact verified `(tile_id, bg_id)` metadata matching `NSOVTIDOL-v1.0.18.jar` renders.
+    fn verified_map_meta(map_id: u16, fallback_tile_id: u8) -> (u8, u8) {
+        match map_id {
+            1 | 2 | 3 | 4 | 5 | 6 | 10 | 11 | 12 | 17 | 32 | 43 | 48 => (1, 0),
+            22..=26 => (2, 3),  // Làng Tone & sea maps
+            27..=31 => (2, 0),  // Làng Haruna & waterfalls
+            38..=40 => (2, 9),  // Rừng Đào sunset
+            56..=59 => (1, 9),  // Đền Orochi & Sân sau đền Orochi
+            60..=70 => (3, 6),  // Snow mountains
+            72..=75 => (2, 7),  // Thác Sương
+            91..=134 => (4, 5), // Caves
+            _ => (fallback_tile_id.clamp(1, 5), (map_id % 8) as u8),
+        }
+    }
+
     /// Enter or switch any of the 161 real maps in Offline Terrain Explorer mode (real physics + real assets!).
     pub fn enter_map_preview(&mut self, map_id: u16, tile_id_override: u8, bg_id_override: u8) {
-        let Some(aid) = self.viewed_account_id else { return };
-        let map = self.maps.get_or_default(map_id);
-        let tile_id = if tile_id_override >= 1 && tile_id_override <= 5 { tile_id_override } else { map.tile_id };
-        let bg_id = if bg_id_override <= 16 { bg_id_override } else {
-            match map_id {
-                1 | 10 | 17 => 0,
-                2..=5 | 11 | 12 | 43 | 48 => 4,
-                22 | 23 => 3,
-                27 | 70 => 6,
-                28 | 32 | 39 => 1,
-                38 => 9,
-                72 => 7,
-                50 | 60 | 65 => 11,
-                91..=134 => 5,
-                _ => (map_id % 8) as u8,
+        let aid = match self.viewed_account_id {
+            Some(v) => v,
+            None => {
+                self.viewed_account_id = Some(PREVIEW_ACCOUNT_ID);
+                PREVIEW_ACCOUNT_ID
             }
         };
+        let map = self.maps.get_or_default(map_id);
+        let (def_tile, def_bg) = Self::verified_map_meta(map_id, map.tile_id);
+        let tile_id = if tile_id_override >= 1 && tile_id_override <= 5 { tile_id_override } else { def_tile };
+        let bg_id = if bg_id_override <= 16 { bg_id_override } else { def_bg };
         let spawn_x = (map.width as i32 * 24 / 3).clamp(96, (map.width as i32 * 24 - 96).max(96));
         let spawn_y = map.find_street_spawn_y(spawn_x);
         let map_name = self.gamedata.map_name(map_id).unwrap_or(&map.name).to_string();
 
-        if let Some(w) = self.worlds.get_mut(&aid) {
+        if let Some(w) = self.viewed_world_mut(aid) {
             w.is_map_preview = true;
             w.map_id = map_id;
             w.tile_id = tile_id;
@@ -416,11 +454,11 @@ impl HostRuntime {
     /// Smoothly steps physics for offline map preview (called by Viewer 20Hz timer when previewing offline).
     pub fn step_viewer_preview_tick(&mut self) {
         let Some(aid) = self.viewed_account_id else { return };
-        let is_prev = self.worlds.get(&aid).map(|w| w.is_map_preview && w.phase != SessionPhase::InGame).unwrap_or(false);
+        let is_prev = self.viewed_world(aid).map(|w| w.is_map_preview && w.phase != SessionPhase::InGame).unwrap_or(false);
         if !is_prev { return; }
-        let map_id = self.worlds.get(&aid).map(|w| w.map_id).unwrap_or(10);
+        let map_id = self.viewed_world(aid).map(|w| w.map_id).unwrap_or(10);
         let map = self.maps.get_or_default(map_id);
-        if let Some(w) = self.worlds.get_mut(&aid) {
+        if let Some(w) = self.viewed_world_mut(aid) {
             w.decay_visuals();
             let _ = w.step_local_physics(&map);
         }
@@ -429,7 +467,7 @@ impl HostRuntime {
     /// Continuous Analog / D-Pad input state from GameViewScreen (supports Run, Double-Jump, Drop-Down!).
     pub fn viewer_set_input(&mut self, dir: i8, jump: bool, down: bool) {
         let Some(aid) = self.viewed_account_id else { return };
-        if let Some(w) = self.worlds.get_mut(&aid) {
+        if let Some(w) = self.viewed_world_mut(aid) {
             w.hold_dir = dir.clamp(-1, 1);
             if jump { w.hold_jump = true; }
             if down { w.hold_down = true; }
@@ -439,67 +477,69 @@ impl HostRuntime {
     /// Tap anywhere on world canvas: smoothly walks along real terrain to ground, Mob, NPC, Waypoint, or Item!
     pub fn viewer_tap_world(&mut self, wx: i32, wy: i32) {
         let Some(aid) = self.viewed_account_id else { return };
-        let Some(w) = self.worlds.get_mut(&aid) else { return };
-        if w.phase != SessionPhase::InGame && !w.is_map_preview { return; }
-
-        w.hold_dir = 0;
-        // 1. Tapped Mob -> lock target & walk into range to attack!
-        if let Some(mob) = w.mobs.iter().find(|m| m.hp > 0 && (m.x - wx).abs() <= 38 && (m.y - 20 - wy).abs() <= 44) {
-            let (mid, mx, my) = (mob.id, mob.x, mob.y);
-            w.target_mob_id = Some(mid);
-            if (mx - w.body.x).abs() <= 80 && (my - w.body.y).abs() <= 64 {
-                w.walk_target = None;
-                w.attack_anim_ticks = 6;
-                if !w.is_map_preview {
-                    self.queue_action(aid, OutgoingAction::AttackMobs(vec![mid]));
-                }
-            } else {
-                w.walk_target = Some((mx, my));
-                w.pending_interact = PendingInteract::AttackMob(mid);
-            }
-            return;
-        }
-        // 2. Tapped NPC -> walk to NPC and open dialog!
-        if let Some(npc) = w.npcs.iter().find(|n| (n.x - wx).abs() <= 34 && (n.y - 24 - wy).abs() <= 46) {
-            let (tid, nx, ny) = (npc.template_id as i16, npc.x, npc.y);
-            if (nx - w.body.x).abs() <= 54 && (ny - w.body.y).abs() <= 54 {
-                w.walk_target = None;
-                if !w.is_map_preview {
-                    self.queue_action(aid, OutgoingAction::OpenNpc(tid));
-                }
-            } else {
-                w.walk_target = Some((nx, ny));
-                w.pending_interact = PendingInteract::TalkNpc(tid);
-            }
-            return;
-        }
-        // 3. Tapped Dropped Item -> walk to item and pick up!
-        if let Some(it) = w.items.iter().find(|i| (i.x - wx).abs() <= 30 && (i.y - wy).abs() <= 30) {
-            let (iid, ix, iy) = (it.id, it.x, it.y);
-            if (ix - w.body.x).abs() <= 54 && (iy - w.body.y).abs() <= 54 {
-                w.walk_target = None;
-                if !w.is_map_preview {
-                    self.queue_action(aid, OutgoingAction::PickItem(iid));
-                }
-            } else {
-                w.walk_target = Some((ix, iy));
-                w.pending_interact = PendingInteract::PickItem(iid);
-            }
-            return;
-        }
-        // 4. Tapped Waypoint -> walk to portal & cross map!
-        if let Some(wp) = w.waypoints.iter().find(|p| wx >= (p.min_x as i32 - 20) && wx <= (p.max_x as i32 + 20) && wy >= (p.min_y as i32 - 30) && wy <= (p.max_y as i32 + 20)) {
-            let cx = (wp.min_x as i32 + wp.max_x as i32) / 2;
-            let cy = wp.max_y as i32;
-            w.walk_target = Some((cx, cy));
-            w.pending_interact = PendingInteract::EnterWaypoint;
-            return;
-        }
-        // 5. Walk smoothly along real Class_cs terrain to tapped point!
-        let map = self.maps.get_or_default(w.map_id);
+        let map_id = match self.viewed_world(aid) {
+            Some(w) if w.phase == SessionPhase::InGame || w.is_map_preview => w.map_id,
+            _ => return,
+        };
+        let map = self.maps.get_or_default(map_id);
         let max_x = (map.width as i32 * 24 - 24).max(24);
-        w.walk_target = Some((wx.clamp(24, max_x), wy));
-        w.pending_interact = PendingInteract::None;
+        let mut queued_act: Option<OutgoingAction> = None;
+
+        if let Some(w) = self.viewed_world_mut(aid) {
+            w.hold_dir = 0;
+            // 1. Tapped Mob -> lock target & walk into range to attack!
+            if let Some(mob) = w.mobs.iter().find(|m| m.hp > 0 && (m.x - wx).abs() <= 38 && (m.y - 20 - wy).abs() <= 44) {
+                let (mid, mx, my) = (mob.id, mob.x, mob.y);
+                w.target_mob_id = Some(mid);
+                if (mx - w.body.x).abs() <= 80 && (my - w.body.y).abs() <= 64 {
+                    w.walk_target = None;
+                    w.attack_anim_ticks = 6;
+                    if !w.is_map_preview {
+                        queued_act = Some(OutgoingAction::AttackMobs(vec![mid]));
+                    }
+                } else {
+                    w.walk_target = Some((mx, my));
+                    w.pending_interact = PendingInteract::AttackMob(mid);
+                }
+            } else if let Some(npc) = w.npcs.iter().find(|n| (n.x - wx).abs() <= 34 && (n.y - 24 - wy).abs() <= 46) {
+                // 2. Tapped NPC -> walk to NPC and open dialog!
+                let (tid, nx, ny) = (npc.template_id as i16, npc.x, npc.y);
+                if (nx - w.body.x).abs() <= 54 && (ny - w.body.y).abs() <= 54 {
+                    w.walk_target = None;
+                    if !w.is_map_preview {
+                        queued_act = Some(OutgoingAction::OpenNpc(tid));
+                    }
+                } else {
+                    w.walk_target = Some((nx, ny));
+                    w.pending_interact = PendingInteract::TalkNpc(tid);
+                }
+            } else if let Some(it) = w.items.iter().find(|i| (i.x - wx).abs() <= 30 && (i.y - wy).abs() <= 30) {
+                // 3. Tapped Dropped Item -> walk to item and pick up!
+                let (iid, ix, iy) = (it.id, it.x, it.y);
+                if (ix - w.body.x).abs() <= 54 && (iy - w.body.y).abs() <= 54 {
+                    w.walk_target = None;
+                    if !w.is_map_preview {
+                        queued_act = Some(OutgoingAction::PickItem(iid));
+                    }
+                } else {
+                    w.walk_target = Some((ix, iy));
+                    w.pending_interact = PendingInteract::PickItem(iid);
+                }
+            } else if let Some(wp) = w.waypoints.iter().find(|p| wx >= (p.min_x as i32 - 20) && wx <= (p.max_x as i32 + 20) && wy >= (p.min_y as i32 - 30) && wy <= (p.max_y as i32 + 20)) {
+                // 4. Tapped Waypoint -> walk to portal & cross map!
+                let cx = (wp.min_x as i32 + wp.max_x as i32) / 2;
+                let cy = wp.max_y as i32;
+                w.walk_target = Some((cx, cy));
+                w.pending_interact = PendingInteract::EnterWaypoint;
+            } else {
+                // 5. Walk smoothly along real Class_cs terrain to tapped point!
+                w.walk_target = Some((wx.clamp(24, max_x), wy));
+                w.pending_interact = PendingInteract::None;
+            }
+        }
+        if let Some(act) = queued_act {
+            self.queue_action(aid, act);
+        }
     }
 
     pub fn viewer_control(&mut self, action: &str, arg: i32) {
@@ -508,7 +548,7 @@ impl HostRuntime {
             "skill" => {
                 let mut out_skill = None;
                 let mut target_mob = None;
-                if let Some(w) = self.worlds.get_mut(&aid) {
+                if let Some(w) = self.viewed_world_mut(aid) {
                     w.attack_anim_ticks = 6;
                     if !w.skills.is_empty() {
                         let idx = (arg.max(0) as usize) % w.skills.len();
@@ -529,11 +569,13 @@ impl HostRuntime {
                         target_mob = w.target_mob_id.or_else(|| w.mobs.iter().find(|m| m.hp > 0).map(|m| m.id));
                     }
                 }
-                if let Some(sid) = out_skill { self.queue_action(aid, OutgoingAction::SelectSkill(sid)); }
-                if let Some(mid) = target_mob { self.queue_action(aid, OutgoingAction::AttackMobs(vec![mid])); }
+                if aid != PREVIEW_ACCOUNT_ID {
+                    if let Some(sid) = out_skill { self.queue_action(aid, OutgoingAction::SelectSkill(sid)); }
+                    if let Some(mid) = target_mob { self.queue_action(aid, OutgoingAction::AttackMobs(vec![mid])); }
+                }
             }
             "focus" => {
-                if let Some(w) = self.worlds.get_mut(&aid) {
+                if let Some(w) = self.viewed_world_mut(aid) {
                     let alive: Vec<u8> = w.mobs.iter().filter(|m| m.hp > 0).map(|m| m.id).collect();
                     if !alive.is_empty() {
                         let pos = w.target_mob_id.and_then(|t| alive.iter().position(|&id| id == t)).map(|i| (i + 1) % alive.len()).unwrap_or(0);
@@ -541,40 +583,40 @@ impl HostRuntime {
                     }
                 }
             }
-            "waypoint" => self.queue_action(aid, OutgoingAction::EnterWaypoint),
-            "zones" => self.queue_action(aid, OutgoingAction::RequestZones),
-            "change_zone" => self.queue_action(aid, OutgoingAction::ChangeZone(arg.clamp(0, 29) as u8)),
-            "use_item" => self.queue_action(aid, OutgoingAction::UseBagItem(arg.clamp(0, 255) as u8)),
+            "waypoint" => if aid != PREVIEW_ACCOUNT_ID { self.queue_action(aid, OutgoingAction::EnterWaypoint); },
+            "zones" => if aid != PREVIEW_ACCOUNT_ID { self.queue_action(aid, OutgoingAction::RequestZones); },
+            "change_zone" => if aid != PREVIEW_ACCOUNT_ID { self.queue_action(aid, OutgoingAction::ChangeZone(arg.clamp(0, 29) as u8)); },
+            "use_item" => if aid != PREVIEW_ACCOUNT_ID { self.queue_action(aid, OutgoingAction::UseBagItem(arg.clamp(0, 255) as u8)); },
             "use_hp_pot" => {
-                let idx_opt = self.worlds.get(&aid).and_then(|w| {
+                let idx_opt = self.viewed_world(aid).and_then(|w| {
                     w.bag.iter().find(|b| {
                         self.gamedata.item_info(b.template_id).map(|t| t.item_type == 16).unwrap_or(b.template_id >= 13 && b.template_id <= 17)
                     }).map(|b| b.index)
                 });
                 if let Some(idx) = idx_opt {
-                    self.queue_action(aid, OutgoingAction::UseBagItem(idx));
+                    if aid != PREVIEW_ACCOUNT_ID { self.queue_action(aid, OutgoingAction::UseBagItem(idx)); }
                 }
             }
             "use_mp_pot" => {
-                let idx_opt = self.worlds.get(&aid).and_then(|w| {
+                let idx_opt = self.viewed_world(aid).and_then(|w| {
                     w.bag.iter().find(|b| {
                         self.gamedata.item_info(b.template_id).map(|t| t.item_type == 17).unwrap_or(b.template_id >= 18 && b.template_id <= 22)
                     }).map(|b| b.index)
                 });
                 if let Some(idx) = idx_opt {
-                    self.queue_action(aid, OutgoingAction::UseBagItem(idx));
+                    if aid != PREVIEW_ACCOUNT_ID { self.queue_action(aid, OutgoingAction::UseBagItem(idx)); }
                 }
             }
-            "revive_town" => self.queue_action(aid, OutgoingAction::Revive(true)),
-            "revive_here" => self.queue_action(aid, OutgoingAction::Revive(false)),
-            "close_dialog" => { if let Some(w) = self.worlds.get_mut(&aid) { w.npc_dialog = None; } }
+            "revive_town" => if aid != PREVIEW_ACCOUNT_ID { self.queue_action(aid, OutgoingAction::Revive(true)); },
+            "revive_here" => if aid != PREVIEW_ACCOUNT_ID { self.queue_action(aid, OutgoingAction::Revive(false)); },
+            "close_dialog" => { if let Some(w) = self.viewed_world_mut(aid) { w.npc_dialog = None; } }
             "npc_choice" => {
-                let nid = self.worlds.get(&aid).and_then(|w| w.npc_dialog.as_ref()).map(|d| d.npc_id).unwrap_or(0);
-                if let Some(w) = self.worlds.get_mut(&aid) { w.npc_dialog = None; }
-                self.queue_action(aid, OutgoingAction::NpcMenuChoice(nid, arg.clamp(0, 20) as u8, 0));
+                let nid = self.viewed_world(aid).and_then(|w| w.npc_dialog.as_ref()).map(|d| d.npc_id).unwrap_or(0);
+                if let Some(w) = self.viewed_world_mut(aid) { w.npc_dialog = None; }
+                if aid != PREVIEW_ACCOUNT_ID { self.queue_action(aid, OutgoingAction::NpcMenuChoice(nid, arg.clamp(0, 20) as u8, 0)); }
             }
             "exit_preview" => {
-                if let Some(w) = self.worlds.get_mut(&aid) { w.is_map_preview = false; }
+                if let Some(w) = self.viewed_world_mut(aid) { w.is_map_preview = false; }
             }
             "toggle_flag" => {
                 if arg >= 0 && arg < 32 {
@@ -680,19 +722,43 @@ impl HostRuntime {
     /// Emits rich live SceneDto with REAL GameData names, PartInfo rects, and smooth animation state!
     pub fn viewer_scene_json(&self) -> String {
         let Some(aid) = self.viewed_account_id else { return "null".into(); };
-        let Some(acc) = self.accounts.iter().find(|a| a.id == aid) else { return "null".into(); };
-        let Some(w) = self.worlds.get(&aid) else { return "null".into(); };
+        let Some(w) = self.viewed_world(aid) else { return "null".into(); };
+        let acc_opt = if aid == PREVIEW_ACCOUNT_ID {
+            None
+        } else {
+            self.accounts.iter().find(|a| a.id == aid)
+        };
+        if aid != PREVIEW_ACCOUNT_ID && acc_opt.is_none() {
+            return "null".into();
+        }
         let db = &self.gamedata;
 
         let mut o = String::with_capacity(12288);
         let cache_dir = self.persistence.root.join("cache").join("img");
         let mob_cache_dir = self.persistence.root.join("cache").join("mob");
-        let srv_name = self.servers.iter().find(|s| s.id == acc.server_id).map(|s| s.name.as_str()).unwrap_or("NSO");
+        let (acc_id, acc_user, srv_name, acc_ver, acc_auto, acc_flags) = match acc_opt {
+            Some(acc) => (
+                acc.id,
+                acc.user.as_str(),
+                self.servers.iter().find(|s| s.id == acc.server_id).map(|s| s.name.as_str()).unwrap_or("NSO"),
+                acc.version.short_code(),
+                acc.auto_enabled,
+                acc.config.flags,
+            ),
+            None => (
+                PREVIEW_ACCOUNT_ID,
+                "Offline Map",
+                "161 Map Gốc",
+                "2.5.1",
+                false,
+                self.global_config.flags,
+            ),
+        };
         o.push('{');
         o.push_str(&format!(
             "\"account_id\":{},\"user\":\"{}\",\"server_name\":\"{}\",\"ver\":\"{}\",\"auto\":{},\"cfg_flags\":{},\"gdl\":{},\"preview\":{},\"phase\":\"{}\",\"status\":\"{}\",\"ping\":{},\"rx\":{},\"tx\":{},\"img_cache\":\"{}\",\"mob_cache\":\"{}\",",
-            acc.id, json_escape(&acc.user), json_escape(srv_name), acc.version.short_code(),
-            acc.auto_enabled, acc.config.flags, self.gdl_mode, w.is_map_preview,
+            acc_id, json_escape(acc_user), json_escape(srv_name), acc_ver,
+            acc_auto, acc_flags, self.gdl_mode, w.is_map_preview,
             w.phase.as_str(), json_escape(&w.status_text), w.ping_ms, w.packets_rx, w.packets_tx,
             json_escape(&cache_dir.to_string_lossy()),
             json_escape(&mob_cache_dir.to_string_lossy())

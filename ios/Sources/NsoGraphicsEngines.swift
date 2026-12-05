@@ -307,6 +307,16 @@ enum NsoBackgroundEngine {
         return [2.0, 4.0, 8.0, 16.0] // be=[1,2,3,4] -> >>1, >>2, >>3, >>4
     }
 
+    private static let x1BgNames: Set<String> = ["bg111", "bg314"]
+
+    private static func bgAsset(name: String, cache: NsoAssetCache) -> (Image, CGSize)? {
+        guard let ui = cache.uiImage(subdir: "bg", name: name),
+              let im = cache.swiftImage(subdir: "bg", name: name),
+              ui.size.width > 1 else { return nil }
+        let div: CGFloat = x1BgNames.contains(name) ? 1.0 : 4.0
+        return (im, CGSize(width: ui.size.width / div, height: ui.size.height / div))
+    }
+
     private static func loadBgLayer(bgId: Int, idx: Int, cache: NsoAssetCache) -> (Image, CGSize)? {
         var bname: String? = nil
         if bgId == 10 && (idx == 1 || idx == 2) {
@@ -317,11 +327,8 @@ enum NsoBackgroundEngine {
             let num = layers[bgId][idx]
             if num >= 0 { bname = "bg\(idx)\(num)" }
         }
-        guard let name = bname,
-              let ui = cache.uiImage(subdir: "bg", name: name),
-              let im = cache.swiftImage(subdir: "bg", name: name),
-              ui.size.width > 1 else { return nil }
-        return (im, ui.size)
+        guard let name = bname else { return nil }
+        return bgAsset(name: name, cache: cache)
     }
 
     private static func tileHorizontally(ctx: inout GraphicsContext, im: Image, sz: CGSize, y: CGFloat, vw: CGFloat, camX: CGFloat, div: CGFloat) {
@@ -447,33 +454,33 @@ enum NsoBackgroundEngine {
                 if let (im, sz) = imgs[0] { tileHorizontally(ctx: &bgCtx, im: im, sz: sz, y: bz, vw: vw, camX: camX, div: 2.0) }
                 if let (im, sz) = imgs[1] { tileHorizontally(ctx: &bgCtx, im: im, sz: sz, y: bv, vw: vw, camX: camX, div: 4.0) }
                 if let (im, sz) = imgs[3] { tileHorizontally(ctx: &bgCtx, im: im, sz: sz, y: ba, vw: vw, camX: camX, div: 16.0) }
-                if let sn = sunName, let sunUi = cache.uiImage(subdir: "bg", name: sn), let sunIm = cache.swiftImage(subdir: "bg", name: sn) {
-                    bgCtx.draw(sunIm, in: CGRect(x: sunX - sunUi.size.width * 0.5, y: sunY - sunUi.size.height * 0.5, width: sunUi.size.width, height: sunUi.size.height))
+                if let sn = sunName, let (sunIm, sunSz) = bgAsset(name: sn, cache: cache) {
+                    bgCtx.draw(sunIm, in: CGRect(x: sunX - sunSz.width * 0.5, y: sunY - sunSz.height * 0.5, width: sunSz.width, height: sunSz.height))
                 }
-                if let cn = cloudName, let cui = cache.uiImage(subdir: "bg", name: cn), let cim = cache.swiftImage(subdir: "bg", name: cn) {
+                if let cn = cloudName, let (cim, csz) = bgAsset(name: cn, cache: cache) {
                     let drift = CGFloat(now * 5.0)
                     for ci in 0..<2 {
-                        let span = vw + cui.size.width * 2
+                        let span = vw + csz.width * 2
                         let baseX = (ci == 0 ? vw / 3.0 : 2.0 * vw / 3.0) + drift * (ci == 0 ? 1.0 : 0.75)
-                        let cx = baseX.truncatingRemainder(dividingBy: span) - cui.size.width * 0.5
+                        let cx = baseX.truncatingRemainder(dividingBy: span) - csz.width * 0.5
                         let cy = (ci == 0 ? bd / 2.0 - 8.0 : bd / 2.0 + 8.0)
-                        bgCtx.draw(cim, in: CGRect(x: cx - cui.size.width * 0.5, y: cy - cui.size.height * 0.5, width: cui.size.width, height: cui.size.height))
+                        bgCtx.draw(cim, in: CGRect(x: cx - csz.width * 0.5, y: cy - csz.height * 0.5, width: csz.width, height: csz.height))
                     }
                 }
                 if let (im, sz) = imgs[2] { tileHorizontally(ctx: &bgCtx, im: im, sz: sz, y: ch, vw: vw, camX: camX, div: 8.0) }
             } else if t <= 6 {
                 // Exact `Class_hk.java:1563-1635`: SUN -> CLOUDS -> bg3 -> bg2 -> bg1 -> bg0
-                if let sn = sunName, let sunUi = cache.uiImage(subdir: "bg", name: sn), let sunIm = cache.swiftImage(subdir: "bg", name: sn) {
-                    bgCtx.draw(sunIm, in: CGRect(x: sunX - sunUi.size.width * 0.5, y: sunY - sunUi.size.height * 0.5, width: sunUi.size.width, height: sunUi.size.height))
+                if let sn = sunName, let (sunIm, sunSz) = bgAsset(name: sn, cache: cache) {
+                    bgCtx.draw(sunIm, in: CGRect(x: sunX - sunSz.width * 0.5, y: sunY - sunSz.height * 0.5, width: sunSz.width, height: sunSz.height))
                 }
-                if let cn = cloudName, let cui = cache.uiImage(subdir: "bg", name: cn), let cim = cache.swiftImage(subdir: "bg", name: cn) {
+                if let cn = cloudName, let (cim, csz) = bgAsset(name: cn, cache: cache) {
                     let drift = CGFloat(now * 4.5)
                     let count = (t == 2) ? 5 : 2
                     for ci in 0..<count {
-                        let span = vw + cui.size.width * 2
-                        let cx = ((CGFloat(ci) * (span / CGFloat(count)) + drift).truncatingRemainder(dividingBy: span)) - cui.size.width * 0.5
+                        let span = vw + csz.width * 2
+                        let cx = ((CGFloat(ci) * (span / CGFloat(count)) + drift).truncatingRemainder(dividingBy: span)) - csz.width * 0.5
                         let cy = max(16, bd / 3.0 + CGFloat((ci % 3) - 1) * 14.0)
-                        bgCtx.draw(cim, in: CGRect(x: cx - cui.size.width * 0.5, y: cy - cui.size.height * 0.5, width: cui.size.width, height: cui.size.height))
+                        bgCtx.draw(cim, in: CGRect(x: cx - csz.width * 0.5, y: cy - csz.height * 0.5, width: csz.width, height: csz.height))
                     }
                 }
                 if t != 2 {
@@ -498,14 +505,14 @@ enum NsoBackgroundEngine {
                 if let (im, sz) = imgs[0] {
                     tileHorizontally(ctx: &bgCtx, im: im, sz: sz, y: bk, vw: vw, camX: camX, div: shifts[0])
                 }
-                if let cn = cloudName, let cui = cache.uiImage(subdir: "bg", name: cn), let cim = cache.swiftImage(subdir: "bg", name: cn) {
+                if let cn = cloudName, let (cim, csz) = bgAsset(name: cn, cache: cache) {
                     let drift = CGFloat(now * 5.0)
                     let yOff: CGFloat = (t == 13 || t == 15) ? 130.0 : 0.0
                     for ci in 0..<2 {
-                        let span = vw + cui.size.width * 2
-                        let cx = ((CGFloat(ci) * (span * 0.5) + drift).truncatingRemainder(dividingBy: span)) - cui.size.width * 0.5
+                        let span = vw + csz.width * 2
+                        let cx = ((CGFloat(ci) * (span * 0.5) + drift).truncatingRemainder(dividingBy: span)) - csz.width * 0.5
                         let cy = max(12, bd / 2.0 + CGFloat(ci == 0 ? -8 : 8) - yOff)
-                        bgCtx.draw(cim, in: CGRect(x: cx - cui.size.width * 0.5, y: cy - cui.size.height * 0.5, width: cui.size.width, height: cui.size.height))
+                        bgCtx.draw(cim, in: CGRect(x: cx - csz.width * 0.5, y: cy - csz.height * 0.5, width: csz.width, height: csz.height))
                     }
                 }
             }

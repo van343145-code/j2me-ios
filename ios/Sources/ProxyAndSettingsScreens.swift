@@ -187,6 +187,7 @@ struct SettingsScreen: View {
                     Spacer()
                     NsoCloudButton(title: "Bật Tối OLED", selected: true, fontSize: 10.5, height: 24) {
                         isSleepOLED = true
+                        bridge.setOledLowPower(true)
                     }
                 }
 
@@ -244,9 +245,9 @@ struct SettingsScreen: View {
 
                 NsoSectionHeader(title: "Thông tin bản dựng")
                 NsoEntryRow {
-                    NsoOutlinedLabel(text: "NSOVTIDOL QLTK v1.7.0 (Build 10)", size: 11, color: NsoPalette.goldTitle)
+                    NsoOutlinedLabel(text: "NSOVTIDOL QLTK v2.0.0 (Build 11)", size: 11, color: NsoPalette.goldTitle)
                     Spacer()
-                    Text("Exact Class_eu HUD + SkillPaint FX")
+                    Text("Official iOS 4x HD Assets + 0 FPS Hide-UI")
                         .font(.system(size: 10))
                         .foregroundColor(NsoPalette.creamText)
                 }

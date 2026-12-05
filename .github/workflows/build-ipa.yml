@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v1.7.0"
+          TAG="nsovtidol-qltk-v2.0.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v1.7.0 (.ipa) — Exact Class_eu Touch Button Coords, Full nj_skill/nj_effect/nj_arrow Combat FX, 30-Frame CharInfo & Clean GameScr" \
-            --notes "Tập trung hoàn thiện 100% lõi game chuẩn bản gốc NSOVTIDOL-v1.0.18.jar (gỡ bỏ toàn bộ UI Auto/VTStatusHud rối mắt trong màn game, để toàn bộ bật/tắt Auto ở ngoài MainForm): (1) Tọa độ vị trí từng nút bấm chính xác từ Class_eu.a(false): D-Pad 3 nút (hoặc Cần Analog shuriken hd/analog1+2) góc dưới trái, 5 ô kỹ năng hd/skill.png nằm giữa đáy có màn che hồi chiêu (cooldown) thật từ vSkill, và cụm bán nguyệt góc dưới phải quanh nút đánh hd/right.png gồm hd/focus.png ở TRÊN, bình HP hd/hpp.png ở CHÉO TRÊN TRÁI, bình MP hd/mpp.png ở BÊN TRÁI; (2) Giải mã đầy đủ nj_arrow, nj_effect và nj_skill từ gói vData (-28/-122) + đủ 30 frame Class_ev.ed[0..29] (gồm 4 frame nhào lộn Khinh Công ed[8..11], 8 thế ra chiêu mặt đất ed[13..20] và 8 thế ra chiêu trên không ed[22..29]); (3) Hiệu ứng chiêu thức khi đánh quái: vệt chém/hào quang effectdata/nj_effect, đạn bay xoay góc tới quái (nj_arrow / kunai / phi tiêu / lửa), nổ trúng đích, quái giật nhấp nháy tia lửa e/sp0..2 khi trúng đòn và nhảy số sát thương bitmap pixel."
+            --title "NSOVTIDOL QLTK iOS v2.0.0 (.ipa) — Official Ninja School iOS 4x Retina HD Assets, Authentic iOS Forms & 0 FPS Hide-UI Headless Mode" \
+            --notes "Nâng cấp toàn diện giao diện, bố cục và tài nguyên 4x Retina HD chuẩn bản Ninja School iOS gốc nối trực tiếp với QLTK + tối ưu Bật/Tắt Ẩn UI Xem Game (0 FPS) mà game vẫn hoạt động ngầm 100%: (1) Đóng gói đủ bộ tài nguyên 4x Retina HD bản iOS gốc (548 file — 8.18 MB): logo hd/tt.png (432x248), topbar (568x182), khung góc bạc bd0 (80x80) + hoa sen đỉnh bd2 (140x44), nút bấm 4x HD button/arrow/skill/select/right/focus/hpp/mpp/menu/chat/mapborder/btnl/tf/check, toàn bộ 53 lớp nền parallax 4x HD, Big0..Big4 1020x1020 (4x HD) và 4 bộ tileset 96x96 (1a/1b..4a/4b) + thác nước wtf/twtf 96x96; (2) Bố cục form chuẩn ảnh gốc Ninja School iOS: màn Đăng nhập có checkbox Lưu tài khoản (check.png), màn Hành trang lưới 6x5 màu xanh ngọc tối có viền trắng chọn ô, và màn In-Game 4x HD; (3) Tối ưu Tắt/Ẩn UI Xem Game về 0 FPS GPU: bấm [Ẩn UI · 0 FPS] hoặc [Tắt UI 0FPS] sẽ gỡ hoàn toàn Canvas/TimelineView và dừng hẳn timer 30Hz (0 FPS GPU, tiết kiệm pin tối đa) trong khi toàn bộ phiên game & kết nối TCP Rust vẫn chạy ngầm 100% và bật xem lại tức thì không cần đăng nhập lại."

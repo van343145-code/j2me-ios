@@ -22,24 +22,24 @@ struct ContentView: View {
         let serverIp = firstServer != nil ? "\(firstServer!.host):\(firstServer!.port)" : "nj4.teamobi.com:14444"
 
         ZStack {
-            // Exact `real_1_menu.png` Live Animated Làng Kojin Sky + Sun + Clouds + Mountains + Village + Rolling Hills!
-            NsoScenicBackdrop(bgId: 0, scrollSpeed: 10.0, dimOpacity: activePanel == nil ? 0.0 : 0.16)
+            // Official 4x Retina iOS HD Animated Làng Kojin Sky + Sun + Clouds + Mountains + Rolling Hills!
+            // Paused to true 0 FPS GPU whenever OLED / Headless Sleep is active!
+            NsoScenicBackdrop(bgId: 0, scrollSpeed: 10.0, dimOpacity: activePanel == nil ? 0.0 : 0.16, paused: isSleepOLED)
 
             if activePanel == nil {
-                // MARK: - Exact 1:1 `real_1_menu.png` (`Class_em`) Main Menu
+                // MARK: - Official Ninja School iOS 4x HD Main Menu connected to QLTK & 0 FPS Headless Mode!
                 VStack(spacing: 0) {
-                    // Exact `Class_em.java:347` Top Status Overlay (`(Lite)` + `[Vạn Trần Idol]` + `Ip Server:`)
                     ZStack(alignment: .top) {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 NsoPixelText(
-                                    text: "(Lite) NSOVTIDOL v1.7.0",
+                                    text: "NSO iOS HD - QLTK v2.0.0",
                                     font: .tahoma7White,
                                     outline: .tahoma7Black,
                                     scale: 1.05
                                 )
                                 NsoPixelText(
-                                    text: "Ip Server: \(serverIp) (Online: \(onlineCount)/\(totalCount))",
+                                    text: "Server: \(serverIp) (Online: \(onlineCount)/\(totalCount))",
                                     font: .tahoma7White,
                                     outline: .tahoma7Black,
                                     scale: 0.95
@@ -60,17 +60,41 @@ struct ContentView: View {
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
 
+                    // Live 0 FPS Headless Running Banner whenever accounts are active while Game UI is hidden!
+                    if onlineCount > 0 && !bridge.isViewerPresented {
+                        HStack(spacing: 8) {
+                            Circle().fill(NsoPalette.onlineGreen).frame(width: 8, height: 8)
+                            NsoOutlinedLabel(
+                                text: "Đang chạy ngầm \(onlineCount) nick · UI Game: ẨN (0 FPS)",
+                                size: 11,
+                                color: NsoPalette.yellowInput
+                            )
+                            Spacer()
+                            NsoCloudButton(title: "Hiện UI Game", selected: true, fontSize: 10.5, height: 24) {
+                                bridge.resumeGameUi()
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(NsoPalette.dwBtnFill.opacity(0.92))
+                        .overlay(Rectangle().stroke(NsoPalette.onlineGreen.opacity(0.75), lineWidth: 1))
+                        .padding(.horizontal, 10)
+                        .padding(.top, 6)
+                    }
+
                     Spacer(minLength: 10)
 
-                    // Official Ninja School Online Logo (`tt.png` 108x62) sitting directly over drifting white clouds!
-                    NsoLogoHeader(scale: 1.35)
+                    // Official 4x Retina iOS Ninja School Logo (`hd/tt.png` 432x248 — exact `ninja1.jpg`!)
+                    NsoLogoHeader(scale: 1.38)
                         .padding(.bottom, 10)
 
-                    // Exact `real_1_menu.png` 5 Tightly-Stacked `#3C1400` Silver-Cornered Mahogany Plates (`Class_em`)!
+                    // Stacked Silver-Cornered Mahogany Menu Plates
                     VStack(spacing: 4) {
-                        if let firstAcc = accounts.first {
+                        if let firstAcc = accounts.first(where: { $0.isRunning }) ?? accounts.first {
                             NsoMenuPlateButton(
-                                title: "Chơi tiếp: \(firstAcc.char.isEmpty ? firstAcc.user : firstAcc.char)",
+                                title: firstAcc.isRunning
+                                    ? "Hiện UI Game: \(firstAcc.char.isEmpty ? firstAcc.user : firstAcc.char)"
+                                    : "Đăng nhập: \(firstAcc.char.isEmpty ? firstAcc.user : firstAcc.char)",
                                 highlighted: true
                             ) {
                                 if !firstAcc.isRunning {
@@ -78,7 +102,7 @@ struct ContentView: View {
                                 }
                                 bridge.openViewer(accountId: firstAcc.id)
                             }
-                            NsoMenuPlateButton(title: "Danh sách Nick (\(onlineCount)/\(totalCount))", highlighted: false) {
+                            NsoMenuPlateButton(title: "Quản Lý Tài Khoản (\(onlineCount)/\(totalCount))", highlighted: false) {
                                 activePanel = 0
                             }
                         } else {
@@ -90,11 +114,11 @@ struct ContentView: View {
                             }
                         }
 
-                        NsoMenuPlateButton(title: "Vào Map Gốc (161 Map)", highlighted: false) {
+                        NsoMenuPlateButton(title: "Vào Map Gốc iOS HD (161 Map)", highlighted: false) {
                             bridge.openOfflineMapViewer(mapId: 10)
                         }
 
-                        NsoMenuPlateButton(title: "VTninjaPro (Auto Setup)", highlighted: false) {
+                        NsoMenuPlateButton(title: "Cấu Hình Auto (MainForm)", highlighted: false) {
                             activePanel = 1
                         }
 
@@ -102,18 +126,19 @@ struct ContentView: View {
                             activePanel = 3
                         }
                     }
-                    .frame(maxWidth: 256)
+                    .frame(maxWidth: 268)
                     .padding(.horizontal, 16)
 
                     Spacer(minLength: 16)
 
-                    // Exact `real_1_menu.png` Bottom Corners Cloud Buttons (`hd/btnl.png`)
+                    // Bottom Corners: Official 4x HD Cloud Buttons (`Ẩn UI · OLED 0 FPS` | `Đền Orochi [58]`)
                     HStack {
-                        NsoCloudButton(title: "OLED 0FPS", selected: false, fontSize: 11, height: 28) {
+                        NsoCloudButton(title: "Tắt UI · 0 FPS", selected: false, fontSize: 11, height: 29) {
                             isSleepOLED = true
+                            bridge.setOledLowPower(true)
                         }
                         Spacer()
-                        NsoCloudButton(title: "Đền Orochi [58]", selected: false, fontSize: 11, height: 28) {
+                        NsoCloudButton(title: "Đền Orochi [58]", selected: false, fontSize: 11, height: 29) {
                             bridge.openOfflineMapViewer(mapId: 58)
                         }
                     }
@@ -121,11 +146,10 @@ struct ContentView: View {
                     .padding(.bottom, 8)
                 }
             } else {
-                // MARK: - Exact 1:1 `audit_zmod_page_0.png` / `audit_zmod_page_1.png` `ZModForm` Silver-Cornered Wood Panel
+                // MARK: - QLTK MainForm Panel (Accounts + Auto + Proxy + Server + 0 FPS Headless Controls)
                 VStack(spacing: 0) {
-                    NsoWoodPanel(titleBadge: "VTninjaPro - QLTK", contentPadding: 8) {
+                    NsoWoodPanel(titleBadge: "NSO iOS HD - QLTK", contentPadding: 8) {
                         VStack(spacing: 6) {
-                            // Exact `ZModForm` Cloud Tab Row (`hd/btnl.png` & `hd/btnlf.png`)
                             HStack(spacing: 4) {
                                 NsoCloudButton(title: "Tài khoản", selected: activePanel == 0, fontSize: 10.5, height: 26, expand: true) {
                                     activePanel = 0
@@ -142,7 +166,6 @@ struct ContentView: View {
                             }
                             .padding(.top, 2)
 
-                            // Exact `ZModForm.java:2141` Inner `#481E04` Bordered Content Well
                             ZStack {
                                 if activePanel == 0 {
                                     AccountsScreen(bridge: bridge, onToast: flashToast)
@@ -158,12 +181,26 @@ struct ContentView: View {
                             .background(Color(red: 0x48 / 255.0, green: 0x1E / 255.0, blue: 0x04 / 255.0))
                             .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
 
-                            // Exact `ZModForm.java:2160` 2-Button Cloud Footer (`161 Map` | `Đóng`)
+                            // Footer: `Hiện UI Game` / `Tắt UI 0 FPS` / `Đóng`
                             HStack(spacing: 6) {
-                                NsoCloudButton(title: "Xem 161 Map Gốc", selected: true, fontSize: 11, height: 28, expand: true) {
-                                    bridge.openOfflineMapViewer(mapId: 10)
+                                NsoCloudButton(
+                                    title: onlineCount > 0 ? "Hiện UI Game" : "Xem 161 Map HD",
+                                    selected: true,
+                                    fontSize: 11,
+                                    height: 28,
+                                    expand: true
+                                ) {
+                                    if onlineCount > 0 {
+                                        bridge.resumeGameUi()
+                                    } else {
+                                        bridge.openOfflineMapViewer(mapId: 10)
+                                    }
                                 }
-                                NsoCloudButton(title: "Đóng", selected: false, fontSize: 11, height: 28, expand: true) {
+                                NsoCloudButton(title: "Tắt UI 0FPS", selected: false, fontSize: 11, height: 28) {
+                                    isSleepOLED = true
+                                    bridge.setOledLowPower(true)
+                                }
+                                NsoCloudButton(title: "Đóng", selected: false, fontSize: 11, height: 28) {
                                     activePanel = nil
                                 }
                             }
@@ -174,28 +211,41 @@ struct ContentView: View {
                 }
             }
 
-            // OLED Black Sleep Screen (0 FPS GPU while background Rust sessions keep running!)
+            // OLED Black Headless Screen (TRUE 0 FPS GPU & 0 Hz Game Viewer while ALL Rust TCP sessions keep running!)
             if isSleepOLED {
                 Color.black
                     .ignoresSafeArea()
                     .overlay(
-                        VStack(spacing: 12) {
-                            Circle().fill(Color.green).frame(width: 12, height: 12)
-                            NsoPixelText(text: "Chế độ treo nền tối OLED - 0 FPS", font: .tahoma7bYellow, outline: .tahoma7Black, scale: 1.25)
+                        VStack(spacing: 14) {
+                            Circle().fill(NsoPalette.onlineGreen).frame(width: 12, height: 12)
+                            NsoOutlinedLabel(text: "ĐÃ TẮT / ẨN UI XEM GAME · 0 FPS GPU", size: 14, color: NsoPalette.yellowInput)
                             if let s = bridge.hostState {
-                                NsoPixelText(text: "Đang chạy: \(s.online_count)/\(s.accounts.count) tài khoản", font: .tahoma7White, outline: nil, scale: 1.15)
+                                NsoOutlinedLabel(
+                                    text: "Đang hoạt động ngầm: \(s.online_count)/\(s.accounts.count) tài khoản",
+                                    size: 13,
+                                    color: .white
+                                )
                             }
-                            NsoPixelText(
-                                text: bgKeeper.isActive ? "Audio giữ nền: ĐANG BẬT" : "Audio giữ nền: TẮT",
-                                font: bgKeeper.isActive ? .tahoma7bGreen : .tahoma7bRed,
-                                outline: nil,
-                                scale: 1.1
+                            NsoOutlinedLabel(
+                                text: bgKeeper.isActive ? "Giữ kết nối nền iOS: ĐANG BẬT" : "Giữ kết nối nền iOS: TẮT",
+                                size: 12,
+                                color: bgKeeper.isActive ? NsoPalette.onlineGreen : .red
                             )
-                            NsoPixelText(text: "Chạm bất kỳ đâu để mở sáng", font: .tahoma7Grey, outline: nil, scale: 1.05)
-                                .padding(.top, 16)
+                            HStack(spacing: 10) {
+                                NsoCloudButton(title: "Mở QLTK", selected: false, fontSize: 12, height: 31) {
+                                    isSleepOLED = false
+                                    bridge.setOledLowPower(false)
+                                }
+                                NsoCloudButton(title: "Hiện UI Xem Game", selected: true, fontSize: 12, height: 31) {
+                                    isSleepOLED = false
+                                    bridge.setOledLowPower(false)
+                                    bridge.resumeGameUi()
+                                }
+                            }
+                            .padding(.top, 8)
                         }
+                        .padding(20)
                     )
-                    .onTapGesture { isSleepOLED = false }
             }
 
             // Authentic Cloud Toast Banner

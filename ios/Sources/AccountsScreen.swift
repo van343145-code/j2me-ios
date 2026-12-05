@@ -55,6 +55,28 @@ struct AccountsScreen: View {
                     .padding(.top, 6)
                 }
 
+                // Live Headless 0 FPS Status Strip inside QLTK whenever accounts are running with UI Game hidden!
+                if onlineCount > 0 && !bridge.isViewerPresented {
+                    HStack(spacing: 6) {
+                        Circle().fill(NsoPalette.onlineGreen).frame(width: 7, height: 7)
+                        NsoOutlinedLabel(
+                            text: "UI Game: ĐANG ẨN (0 FPS) · \(onlineCount) nick đang chạy ngầm",
+                            size: 10.5,
+                            color: NsoPalette.yellowInput
+                        )
+                        .lineLimit(1)
+                        Spacer()
+                        NsoCloudButton(title: "Hiện Game", selected: true, fontSize: 10, height: 22) {
+                            bridge.resumeGameUi()
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(NsoPalette.dwBtnFill)
+                    .overlay(Rectangle().stroke(NsoPalette.onlineGreen.opacity(0.65), lineWidth: 1))
+                    .padding(.horizontal, 6)
+                }
+
                 // Batch Control Strip (when accounts exist)
                 if !allAccs.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -163,7 +185,7 @@ struct AccountsScreen: View {
             .frame(maxWidth: 260)
             .padding(.horizontal, 16)
 
-            Text("Kết nối TCP trực tiếp tới 12 máy chủ NSO thật · 519 asset gốc từ NSOVTIDOL.jar")
+            Text("Kết nối TCP trực tiếp tới 12 máy chủ NSO thật · 548 asset 4x Retina HD bản iOS gốc · Tắt/Ẩn UI 0 FPS vẫn chạy ngầm")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundColor(NsoPalette.creamText)
                 .shadow(color: .black, radius: 0, x: 1, y: 1)

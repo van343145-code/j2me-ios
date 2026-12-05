@@ -376,10 +376,15 @@ final class CoreBridge: ObservableObject {
     @Published var viewerSceneTimestamp: TimeInterval = Date().timeIntervalSince1970
     @Published var globalForm: GameplayConfigModel = .defaultConfig
     @Published var isViewerPresented: Bool = false
+    /// True when the user toggled "Tắt / Ẩn UI Xem Game (0 FPS)" — GPU canvas & 30Hz viewer polling stop completely while all Rust TCP sessions keep running!
+    @Published var isHeadlessUiHidden: Bool = false
+    /// Remembers the last viewed live account so 1 tap on "Hiện UI Game" attaches straight back with zero relogin!
+    @Published var lastViewedAccountId: UInt32? = nil
 
     private var hostTimer: Timer?
     private var viewerTimer: Timer?
     private var didSeedGlobalForm = false
+    private var isOledLowPower = false
 
     init() {
         let assetsDir = Bundle.main.resourceURL?.appendingPathComponent("nso_assets").path ?? ""
@@ -392,14 +397,34 @@ final class CoreBridge: ObservableObject {
             }
         }
         refreshHost()
-        hostTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in
-            self?.refreshHost()
-        }
+        rescheduleHostTimer()
     }
 
     deinit {
         hostTimer?.invalidate()
         viewerTimer?.invalidate()
+    }
+
+    private func rescheduleHostTimer() {
+        hostTimer?.invalidate()
+        // Ultra-low-power adaptive polling:
+        // - 3.5s in 0 FPS Headless / OLED screen-off mode (near-zero CPU while Rust sockets run at full speed)
+        // - 2.0s while actively watching the 30Hz game viewport
+        // - 0.8s while browsing QLTK account list
+        let interval: TimeInterval = isOledLowPower ? 3.5 : (isViewerPresented ? 2.0 : 0.8)
+        hostTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            self?.refreshHost()
+        }
+    }
+
+    func setOledLowPower(_ enabled: Bool) {
+        if isOledLowPower == enabled { return }
+        isOledLowPower = enabled
+        if enabled && isViewerPresented {
+            hideGameUiToHeadless()
+        } else {
+            rescheduleHostTimer()
+        }
     }
 
     func refreshHost() {
@@ -418,7 +443,7 @@ final class CoreBridge: ObservableObject {
     }
 
     func refreshViewer() {
-        guard isViewerPresented else { return }
+        guard isViewerPresented && !isHeadlessUiHidden else { return }
         nso_viewer_preview_tick()
         guard let cPtr = nso_viewer_scene_json() else { return }
         defer { nso_core_free_str(cPtr) }
@@ -432,24 +457,29 @@ final class CoreBridge: ObservableObject {
         }
     }
 
-    // MARK: Viewer Lifecycle (0 FPS when closed!)
+    // MARK: Viewer Lifecycle (TRUE 0 FPS GPU + 0 Hz Viewer Polling when hidden/closed — ALL Rust game sessions keep running!)
 
     func openViewer(accountId: UInt32) {
+        lastViewedAccountId = accountId
+        isHeadlessUiHidden = false
         nso_viewer_bind(accountId)
         isViewerPresented = true
+        rescheduleHostTimer()
         refreshHost()
         refreshViewer()
         viewerTimer?.invalidate()
-        // 30Hz (33ms) matching exact Class_kd.java NSO tick rate!
+        // 30Hz (33ms) matching exact TeaMobi NSO tick rate!
         viewerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             self?.refreshViewer()
         }
     }
 
     func openOfflineMapViewer(mapId: UInt16 = 10) {
+        isHeadlessUiHidden = false
         nso_viewer_bind(UInt32.max)
         nso_viewer_preview_map(mapId, 0, 255)
         isViewerPresented = true
+        rescheduleHostTimer()
         refreshHost()
         refreshViewer()
         viewerTimer?.invalidate()
@@ -458,14 +488,36 @@ final class CoreBridge: ObservableObject {
         }
     }
 
-    func closeViewer() {
+    /// Tắt / Ẩn UI Xem Game về 0 FPS GPU mà phiên game & kết nối TCP bên dưới vẫn hoạt động 100%!
+    func hideGameUiToHeadless() {
         nso_viewer_set_input(0, false, false)
         viewerTimer?.invalidate()
         viewerTimer = nil
+        isHeadlessUiHidden = true
         isViewerPresented = false
         viewerScene = nil
         nso_viewer_bind(0)
+        rescheduleHostTimer()
         refreshHost()
+    }
+
+    /// Hiện lại UI Xem Game ngay tức thì vào nick đang chạy gần nhất (không đăng nhập lại, không mất kết nối!).
+    func resumeGameUi() {
+        if let targetId = lastViewedAccountId,
+           let accs = hostState?.accounts,
+           accs.contains(where: { $0.id == targetId }) {
+            openViewer(accountId: targetId)
+            return
+        }
+        if let online = hostState?.accounts.first(where: { $0.isRunning }) ?? hostState?.accounts.first {
+            openViewer(accountId: online.id)
+        } else {
+            openOfflineMapViewer(mapId: 10)
+        }
+    }
+
+    func closeViewer() {
+        hideGameUiToHeadless()
     }
 
     func tapWorld(wx: Int32, wy: Int32) {

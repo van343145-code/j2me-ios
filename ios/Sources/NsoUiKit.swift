@@ -54,31 +54,36 @@ struct NsoScenicBackdrop: View {
     var bgId: Int = 0
     var scrollSpeed: Double = 14.0
     var dimOpacity: Double = 0.0
+    var paused: Bool = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { tl in
-            Canvas { ctx, sz in
-                let scale: CGFloat = sz.width > sz.height
-                    ? max(1.15, sz.height / 320.0)
-                    : max(1.35, sz.height / 370.0)
-                let vw = sz.width / scale
-                let vh = sz.height / scale
-                NsoBackgroundEngine.paint(
-                    context: &ctx,
-                    vw: vw,
-                    vh: vh,
-                    camX: CGFloat(tl.date.timeIntervalSince1970 * scrollSpeed),
-                    bgId: bgId,
-                    mapId: 10,
-                    now: tl.date.timeIntervalSince1970,
-                    gdl: false,
-                    scale: scale,
-                    horizonVh: min(vh, 330.0)
-                )
+        if paused {
+            Color.black.ignoresSafeArea()
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { tl in
+                Canvas { ctx, sz in
+                    let scale: CGFloat = sz.width > sz.height
+                        ? max(1.15, sz.height / 320.0)
+                        : max(1.35, sz.height / 370.0)
+                    let vw = sz.width / scale
+                    let vh = sz.height / scale
+                    NsoBackgroundEngine.paint(
+                        context: &ctx,
+                        vw: vw,
+                        vh: vh,
+                        camX: CGFloat(tl.date.timeIntervalSince1970 * scrollSpeed),
+                        bgId: bgId,
+                        mapId: 10,
+                        now: tl.date.timeIntervalSince1970,
+                        gdl: false,
+                        scale: scale,
+                        horizonVh: min(vh, 330.0)
+                    )
+                }
             }
+            .ignoresSafeArea()
+            .overlay(Color.black.opacity(dimOpacity).ignoresSafeArea())
         }
-        .ignoresSafeArea()
-        .overlay(Color.black.opacity(dimOpacity).ignoresSafeArea())
     }
 }
 
@@ -103,7 +108,7 @@ struct NsoOutlinedLabel: View {
     }
 }
 
-// MARK: - Authentic 9-Slice Cloud Button (`hd/btnl.png` & `hd/btnlf.png` with BTN_CAP=11, capY=6)
+// MARK: - Authentic 4x Retina iOS 9-Slice Cloud Button (`hd/btnl.png` & `hd/btnlf.png` 280x88 — exact `ninja1.jpg` & `ninja2.jpg`!)
 
 struct NsoCloudBg: View {
     var selected: Bool = false
@@ -111,12 +116,13 @@ struct NsoCloudBg: View {
     var body: some View {
         let name = selected ? "btnlf" : "btnl"
         if let raw = NsoAssetCache.shared.uiImage(subdir: "hd", name: name) {
+            let s = max(1.0, raw.size.width / 70.0)
             let sliced = raw.resizableImage(
-                withCapInsets: UIEdgeInsets(top: 6, left: 11, bottom: 6, right: 11),
+                withCapInsets: UIEdgeInsets(top: 6 * s, left: 11 * s, bottom: 6 * s, right: 11 * s),
                 resizingMode: .stretch
             )
             Image(uiImage: sliced)
-                .interpolation(.none)
+                .interpolation(.medium)
                 .resizable()
         } else {
             RoundedRectangle(cornerRadius: 4)
@@ -203,7 +209,7 @@ struct NsoBigCloudTile: View {
                 let name = selected ? "btnlBig1" : "btnlBig0"
                 if let ui = NsoAssetCache.shared.uiImage(subdir: "hd", name: name) {
                     Image(uiImage: ui)
-                        .interpolation(.none)
+                        .interpolation(.medium)
                         .resizable()
                         .frame(width: size, height: size)
                 } else {
@@ -327,31 +333,33 @@ struct NsoWoodPanel<Content: View>: View {
                     )
             )
 
-            // Exact 4 Silver-Stone Corners (`hd/bd0.png` 24x13) + Top Center Crown (`hd/bd1.png` 56x8)
+            // Exact Official iOS `Paint.cs:489-494` (`ninja1.jpg` & `ninja2.jpg`):
+            // 4× HD Silver Greek-Key Corners (`hd/bd0.png` 80x80 -> 20x20pt) + Top Center Silver Lotus Knot (`hd/bd2.png` 140x44 -> 35x11pt)!
             GeometryReader { geo in
                 let bd0 = NsoAssetCache.shared.uiImage(subdir: "hd", name: "bd0")
-                let bd1 = NsoAssetCache.shared.uiImage(subdir: "hd", name: "bd1")
+                let bd2 = NsoAssetCache.shared.uiImage(subdir: "hd", name: "bd2")
                 if let c = bd0 {
-                    Image(uiImage: c).interpolation(.none).resizable()
-                        .frame(width: 24, height: 13)
-                        .position(x: 10, y: 4.5)
-                    Image(uiImage: c).interpolation(.none).resizable()
-                        .frame(width: 24, height: 13)
+                    let cs: CGFloat = c.size.width >= 60 ? 20 : 16
+                    Image(uiImage: c).interpolation(.medium).resizable()
+                        .frame(width: cs, height: cs)
+                        .position(x: cs * 0.5 - 1, y: cs * 0.5 - 1)
+                    Image(uiImage: c).interpolation(.medium).resizable()
+                        .frame(width: cs, height: cs)
                         .scaleEffect(x: -1, y: 1)
-                        .position(x: geo.size.width - 10, y: 4.5)
-                    Image(uiImage: c).interpolation(.none).resizable()
-                        .frame(width: 24, height: 13)
+                        .position(x: geo.size.width - cs * 0.5 + 1, y: cs * 0.5 - 1)
+                    Image(uiImage: c).interpolation(.medium).resizable()
+                        .frame(width: cs, height: cs)
                         .scaleEffect(x: 1, y: -1)
-                        .position(x: 10, y: geo.size.height - 4.5)
-                    Image(uiImage: c).interpolation(.none).resizable()
-                        .frame(width: 24, height: 13)
+                        .position(x: cs * 0.5 - 1, y: geo.size.height - cs * 0.5 + 1)
+                    Image(uiImage: c).interpolation(.medium).resizable()
+                        .frame(width: cs, height: cs)
                         .scaleEffect(x: -1, y: -1)
-                        .position(x: geo.size.width - 10, y: geo.size.height - 4.5)
+                        .position(x: geo.size.width - cs * 0.5 + 1, y: geo.size.height - cs * 0.5 + 1)
                 }
-                if let crown = bd1 {
-                    Image(uiImage: crown).interpolation(.none).resizable()
-                        .frame(width: 56, height: 8)
-                        .position(x: geo.size.width * 0.5, y: 2.0)
+                if let crown = bd2 {
+                    Image(uiImage: crown).interpolation(.medium).resizable()
+                        .frame(width: 42, height: 13)
+                        .position(x: geo.size.width * 0.5, y: 1.5)
                 }
             }
             .allowsHitTesting(false)
@@ -416,9 +424,9 @@ struct NsoTfBoxBackground: View {
             if let l = leftIm, let m = midIm, let r = rightIm {
                 let capW: CGFloat = min(22, geo.size.width * 0.25)
                 HStack(spacing: 0) {
-                    Image(uiImage: l).interpolation(.none).resizable().frame(width: capW, height: geo.size.height)
-                    Image(uiImage: m).interpolation(.none).resizable().frame(maxWidth: .infinity, maxHeight: geo.size.height)
-                    Image(uiImage: r).interpolation(.none).resizable().frame(width: capW, height: geo.size.height)
+                    Image(uiImage: l).interpolation(.medium).resizable().frame(width: capW, height: geo.size.height)
+                    Image(uiImage: m).interpolation(.medium).resizable().frame(maxWidth: .infinity, maxHeight: geo.size.height)
+                    Image(uiImage: r).interpolation(.medium).resizable().frame(width: capW, height: geo.size.height)
                 }
             } else {
                 RoundedRectangle(cornerRadius: 4)
@@ -481,7 +489,7 @@ struct NsoRecessedSecureInput: View {
     }
 }
 
-// MARK: - Official Ninja School Online Logo (`tt.png` 108x62 straight from `NSOVTIDOL.jar`!)
+// MARK: - Official 4x Retina iOS Ninja School Online Logo (`hd/tt.png` 432x248 — exact `ninja1.jpg`!)
 
 struct NsoLogoHeader: View {
     var scale: CGFloat = 1.0
@@ -489,12 +497,13 @@ struct NsoLogoHeader: View {
 
     var body: some View {
         VStack(spacing: 3) {
-            if let logo = NsoAssetCache.shared.uiImage(subdir: "", name: "tt")
-                ?? NsoAssetCache.shared.uiImage(subdir: "u", name: "nso_logo") {
+            if let logo = NsoAssetCache.shared.uiImage(subdir: "hd", name: "tt")
+                ?? NsoAssetCache.shared.uiImage(subdir: "", name: "tt") {
                 Image(uiImage: logo)
-                    .interpolation(.none)
+                    .interpolation(.medium)
                     .resizable()
-                    .frame(width: 108 * scale, height: 62 * scale)
+                    .scaledToFit()
+                    .frame(width: 118 * scale, height: 68 * scale)
             } else {
                 NsoOutlinedLabel(text: "NINJA SCHOOL ONLINE", size: 18, color: NsoPalette.goldTitle)
             }
@@ -502,5 +511,35 @@ struct NsoLogoHeader: View {
                 NsoOutlinedLabel(text: sub, size: 11, color: NsoPalette.yellowInput)
             }
         }
+    }
+}
+
+// MARK: - Official 4x iOS Checkbox (`hd/check.png` 56x112 — exact `ninja1.jpg` yellow checkmark!)
+
+struct NsoIosCheckBox: View {
+    let label: String
+    @Binding var isChecked: Bool
+
+    var body: some View {
+        Button {
+            isChecked.toggle()
+        } label: {
+            HStack(spacing: 7) {
+                let fy: CGFloat = isChecked ? 56 : 0
+                if let ui = NsoAssetCache.shared.cropUIImage(subdir: "hd", sheet: "check", rect: CGRect(x: 0, y: fy, width: 56, height: 56), cacheKey: "chk_\(isChecked)") {
+                    Image(uiImage: ui)
+                        .interpolation(.medium)
+                        .resizable()
+                        .frame(width: 18, height: 18)
+                } else {
+                    RoundedRectangle(cornerRadius: 3)
+                        .stroke(NsoPalette.goldTitle, lineWidth: 1.5)
+                        .frame(width: 16, height: 16)
+                        .overlay(isChecked ? Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundColor(NsoPalette.yellowInput) : nil)
+                }
+                NsoOutlinedLabel(text: label, size: 12.5, color: NsoPalette.yellowInput)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }

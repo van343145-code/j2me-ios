@@ -197,7 +197,7 @@ fn handle_action(body: &str, shared: &Arc<Mutex<AccountManager>>) {
             let ch = json_str(body, "char").unwrap_or_default();
             let ver = ProtocolVersion::from_str_code(&json_str(body, "ver").unwrap_or_else(|| "251".into()));
             if !host.is_empty() {
-                spawn_live_tcp_session(Arc::clone(shared), id, host, port, user, pass, ch, ver);
+                spawn_live_tcp_session(Arc::clone(shared), id, host, port, 0, user, pass, ch, ver);
             }
         }
         _ => {}

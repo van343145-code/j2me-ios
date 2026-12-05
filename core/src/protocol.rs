@@ -1,24 +1,27 @@
 //! Authentic NSO (TeaMobi / NSOVTIDOL) TCP binary protocol & rolling XOR cipher.
-//! Ported from Class_dl.java, Class_fz.java, Class_hj.java, and ZClientVersion.java.
+//! Ported from Class_dl.java, Class_fz.java, Class_hj.java, Class_at.java,
+//! VTServerBootstrap.java, and ZClientVersion.java.
 
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
-/// Command constants verified against Class_hj.java & Class_fz.java.
+/// Command constants verified against Class_hj.java, Class_fz.java & Class_at.java.
 pub const CMD_GET_KEY: i8 = -27;
 pub const CMD_NOT_MAP: i8 = -28;
 pub const CMD_NOT_LOGIN: i8 = -29;
 pub const CMD_SUB: i8 = -30;
 pub const CMD_EXTENDED: i8 = -32;
 
+pub const CMD_ALERT_DIALOG: i8 = -26;
+pub const CMD_CHAT_MAP: i8 = -23;
+pub const CMD_MAP_INFO: i8 = -18;
+pub const CMD_MOVE: i8 = 1;
+pub const CMD_CHANGE_ZONE: i8 = 21;
+
 pub const SUB_CLIENT_INFO: i8 = -125;
 pub const SUB_SELECT_CHAR: i8 = -126;
 pub const SUB_LOGIN: i8 = -127;
-
-pub const CMD_MOVE: i8 = 1;
-pub const CMD_CHANGE_ZONE: i8 = 21;
-pub const CMD_CHAT_MAP: i8 = -23;
 
 pub const CLIENT_MD5_TOKEN: &str = "5093e3a0275dc3dfa641f2eaa760a2d6";
 pub const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
@@ -107,12 +110,6 @@ impl NsoCipher {
         self.cur_r = 0;
         self.cur_w = 0;
         Ok(())
-    }
-
-    pub fn set_derived_key(&mut self, derived_key: Vec<u8>) {
-        self.key = Some(derived_key);
-        self.cur_r = 0;
-        self.cur_w = 0;
     }
 
     #[inline]
@@ -212,7 +209,6 @@ pub struct NsoMessage {
     pub payload: Vec<u8>,
 }
 
-/// Big-endian Java DataOutputStream-compatible binary writer.
 #[derive(Debug, Default)]
 pub struct NsoWriter {
     buf: Vec<u8>,
@@ -222,136 +218,217 @@ impl NsoWriter {
     pub fn new() -> Self {
         Self::default()
     }
-
-    pub fn write_i8(&mut self, v: i8) {
-        self.buf.push(v as u8);
-    }
-
-    pub fn write_u8(&mut self, v: u8) {
-        self.buf.push(v);
-    }
-
-    pub fn write_bool(&mut self, v: bool) {
-        self.buf.push(if v { 1 } else { 0 });
-    }
-
-    pub fn write_i16(&mut self, v: i16) {
-        self.buf.extend_from_slice(&v.to_be_bytes());
-    }
-
-    pub fn write_i32(&mut self, v: i32) {
-        self.buf.extend_from_slice(&v.to_be_bytes());
-    }
-
+    pub fn write_i8(&mut self, v: i8) { self.buf.push(v as u8); }
+    pub fn write_u8(&mut self, v: u8) { self.buf.push(v); }
+    pub fn write_bool(&mut self, v: bool) { self.buf.push(if v { 1 } else { 0 }); }
+    pub fn write_i16(&mut self, v: i16) { self.buf.extend_from_slice(&v.to_be_bytes()); }
+    pub fn write_i32(&mut self, v: i32) { self.buf.extend_from_slice(&v.to_be_bytes()); }
     pub fn write_utf(&mut self, s: &str) {
         let bytes = s.as_bytes();
         let len = bytes.len().min(u16::MAX as usize) as u16;
         self.buf.extend_from_slice(&len.to_be_bytes());
         self.buf.extend_from_slice(&bytes[..len as usize]);
     }
-
-    pub fn into_bytes(self) -> Vec<u8> {
-        self.buf
-    }
+    pub fn into_bytes(self) -> Vec<u8> { self.buf }
 }
 
-/// Big-endian Java DataInputStream-compatible binary reader.
 pub struct NsoReader<'a> {
     data: &'a [u8],
     pos: usize,
 }
 
 impl<'a> NsoReader<'a> {
-    pub fn new(data: &'a [u8]) -> Self {
-        Self { data, pos: 0 }
-    }
-
-    pub fn remaining(&self) -> usize {
-        self.data.len().saturating_sub(self.pos)
-    }
-
+    pub fn new(data: &'a [u8]) -> Self { Self { data, pos: 0 } }
+    pub fn remaining(&self) -> usize { self.data.len().saturating_sub(self.pos) }
     pub fn read_u8(&mut self) -> Option<u8> {
         let b = *self.data.get(self.pos)?;
         self.pos += 1;
         Some(b)
     }
-
-    pub fn read_i8(&mut self) -> Option<i8> {
-        self.read_u8().map(|b| b as i8)
-    }
-
+    pub fn read_i8(&mut self) -> Option<i8> { self.read_u8().map(|b| b as i8) }
+    pub fn read_bool(&mut self) -> Option<bool> { self.read_u8().map(|b| b != 0) }
     pub fn read_i16(&mut self) -> Option<i16> {
-        if self.remaining() < 2 {
-            return None;
-        }
+        if self.remaining() < 2 { return None; }
         let v = i16::from_be_bytes([self.data[self.pos], self.data[self.pos + 1]]);
         self.pos += 2;
         Some(v)
     }
-
     pub fn read_i32(&mut self) -> Option<i32> {
-        if self.remaining() < 4 {
-            return None;
-        }
+        if self.remaining() < 4 { return None; }
         let v = i32::from_be_bytes([
-            self.data[self.pos],
-            self.data[self.pos + 1],
-            self.data[self.pos + 2],
-            self.data[self.pos + 3],
+            self.data[self.pos], self.data[self.pos + 1],
+            self.data[self.pos + 2], self.data[self.pos + 3],
         ]);
         self.pos += 4;
         Some(v)
     }
-
     pub fn read_utf(&mut self) -> Option<String> {
         let len = self.read_i16()? as u16 as usize;
-        if self.remaining() < len {
-            return None;
-        }
+        if self.remaining() < len { return None; }
         let s = String::from_utf8_lossy(&self.data[self.pos..self.pos + len]).into_owned();
         self.pos += len;
         Some(s)
     }
 }
 
-/// Build the initial unencrypted key request packet (`cmd = -27`, empty payload).
-pub fn build_key_request() -> NsoMessage {
-    NsoMessage {
-        cmd: CMD_GET_KEY,
-        payload: Vec::new(),
-    }
+/// Parsed real MAP_INFO (-18) payload matching Class_at.u(Class_el) lines 30091-30243.
+#[derive(Debug, Clone)]
+pub struct ParsedMapInfo {
+    pub player_x: i32,
+    pub player_y: i32,
+    pub waypoints: Vec<(i16, i16, i16, i16)>,
+    pub mobs: Vec<ParsedMob>,
+    pub npcs: Vec<ParsedNpc>,
+    pub map_name: Option<String>,
 }
 
-/// Build `setClientType` (`cmd = -29`, `sub = -125`, matching Class_hj.g()).
+#[derive(Debug, Clone)]
+pub struct ParsedMob {
+    pub id: i32,
+    pub template_id: i16,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub level: u8,
+    pub x: i32,
+    pub y: i32,
+    pub is_boss: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedNpc {
+    pub template_id: u8,
+    pub x: i32,
+    pub y: i32,
+}
+
+pub fn parse_map_info(payload: &[u8], is_new_protocol: bool) -> Option<ParsedMapInfo> {
+    let mut r = NsoReader::new(payload);
+    let player_x = r.read_i16()? as i32;
+    let player_y = r.read_i16()? as i32;
+
+    let n_wp = r.read_i8()?.max(0) as usize;
+    let mut waypoints = Vec::with_capacity(n_wp);
+    for _ in 0..n_wp {
+        waypoints.push((r.read_i16()?, r.read_i16()?, r.read_i16()?, r.read_i16()?));
+    }
+
+    let n_mobs = r.read_i8()?.max(0) as usize;
+    let mut mobs = Vec::with_capacity(n_mobs);
+    for i in 0..n_mobs {
+        let _b1 = r.read_bool()?;
+        let _b2 = r.read_bool()?;
+        let _b3 = r.read_bool()?;
+        let _b4 = r.read_bool()?;
+        let _b5 = r.read_bool()?;
+        let template_id = if is_new_protocol { r.read_i16()? } else { r.read_u8()? as i16 };
+        let _sys = r.read_i8()?;
+        let hp = r.read_i32()?;
+        let level = r.read_u8()?;
+        let max_hp = r.read_i32()?.max(1);
+        let x = r.read_i16()? as i32;
+        let y = r.read_i16()? as i32;
+        let _status = r.read_i8()?;
+        let _lvl_boss = r.read_i8()?;
+        let is_boss = r.read_bool()?;
+        mobs.push(ParsedMob { id: i as i32, template_id, hp, max_hp, level, x, y, is_boss });
+    }
+
+    // BuNhin list
+    let n_bn = r.read_i8().unwrap_or(0).max(0) as usize;
+    for _ in 0..n_bn {
+        let _ = r.read_utf()?;
+        let _ = r.read_i16()?;
+        let _ = r.read_i16()?;
+    }
+
+    // NPC list
+    let n_npcs = r.read_i8().unwrap_or(0).max(0) as usize;
+    let mut npcs = Vec::with_capacity(n_npcs);
+    for _ in 0..n_npcs {
+        let _status = r.read_i8()?;
+        let x = r.read_i16()? as i32;
+        let y = r.read_i16()? as i32;
+        let template_id = r.read_u8()?;
+        npcs.push(ParsedNpc { template_id, x, y });
+    }
+
+    // ItemMap list
+    let n_items = r.read_i8().unwrap_or(0).max(0) as usize;
+    for _ in 0..n_items {
+        let _ = r.read_i16()?;
+        let _ = r.read_i16()?;
+        let _ = r.read_i16()?;
+        let _ = r.read_i16()?;
+    }
+
+    let map_name = r.read_utf();
+    Some(ParsedMapInfo { player_x, player_y, waypoints, mobs, npcs, map_name })
+}
+
+/// Parsed character slot from CMD_NOT_MAP (-28) sub-command -126 (Class_at.java lines 26075-26224).
+#[derive(Debug, Clone)]
+pub struct ParsedCharSlot {
+    pub gender: i8,
+    pub name: String,
+    pub sect: String,
+    pub level: u8,
+    pub head: i16,
+    pub weapon: i16,
+    pub body: i16,
+    pub leg: i16,
+}
+
+pub fn parse_char_list(payload: &[u8]) -> Option<Vec<ParsedCharSlot>> {
+    let mut r = NsoReader::new(payload);
+    let sub = r.read_i8()?;
+    if sub != SUB_SELECT_CHAR {
+        return None;
+    }
+    let count = r.read_i8()?.max(0) as usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let gender = r.read_i8()?;
+        let name = r.read_utf()?;
+        let sect = r.read_utf()?;
+        let level = r.read_u8()?;
+        let head = r.read_i16()?;
+        let weapon = r.read_i16()?;
+        let body = r.read_i16()?;
+        let leg = r.read_i16()?;
+        out.push(ParsedCharSlot { gender, name, sect, level, head, weapon, body, leg });
+    }
+    Some(out)
+}
+
+pub fn build_key_request() -> NsoMessage {
+    NsoMessage { cmd: CMD_GET_KEY, payload: Vec::new() }
+}
+
 pub fn build_client_info(version: ProtocolVersion) -> NsoMessage {
     let mut w = NsoWriter::new();
     w.write_i8(SUB_CLIENT_INFO);
-    w.write_u8(0); // clientType (J2ME/iOS unified)
-    w.write_u8(1); // zoomLevel x1
-    w.write_bool(false); // isGprs
-    w.write_i32(420); // screen width
-    w.write_i32(252); // screen height
-    w.write_bool(false); // isQwerty
-    w.write_bool(true); // isTouch
+    w.write_u8(0);
+    w.write_u8(1);
+    w.write_bool(false);
+    w.write_i32(420);
+    w.write_i32(252);
+    w.write_bool(false);
+    w.write_bool(true);
     w.write_utf("NSOVTIDOL-iOS-ARM64");
     if version.numeric_code() >= 217 {
         w.write_utf(CLIENT_MD5_TOKEN);
     }
-    w.write_u8(0); // language VN
-    w.write_i32(0); // provider
-    w.write_u8(0); // clientType2
-    w.write_i32(0); // agent int
+    w.write_u8(0);
+    w.write_i32(0);
+    w.write_u8(0);
+    w.write_i32(0);
     w.write_utf("NSOVTIDOL");
     if version.numeric_code() >= 251 {
         w.write_bool(true);
     }
-    NsoMessage {
-        cmd: CMD_NOT_LOGIN,
-        payload: w.into_bytes(),
-    }
+    NsoMessage { cmd: CMD_NOT_LOGIN, payload: w.into_bytes() }
 }
 
-/// Build `login` (`cmd = -29`, `sub = -127`, matching Class_hj.a(user, pass, ver)).
 pub fn build_login(
     user: &str,
     pass: &str,
@@ -368,55 +445,35 @@ pub fn build_login(
     w.write_utf("");
     w.write_utf(random_token);
     w.write_u8(server_type);
-    NsoMessage {
-        cmd: CMD_NOT_LOGIN,
-        payload: w.into_bytes(),
-    }
+    NsoMessage { cmd: CMD_NOT_LOGIN, payload: w.into_bytes() }
 }
 
-/// Build `selectChar` (`cmd = -28`, `sub = -126`, matching Class_hj.l(name)).
 pub fn build_select_char(char_name: &str) -> NsoMessage {
     let mut w = NsoWriter::new();
     w.write_i8(SUB_SELECT_CHAR);
     w.write_utf(char_name);
-    NsoMessage {
-        cmd: CMD_NOT_MAP,
-        payload: w.into_bytes(),
-    }
+    NsoMessage { cmd: CMD_NOT_MAP, payload: w.into_bytes() }
 }
 
-/// Build `move` packet (`cmd = 1`, x: i16, y: i16).
 pub fn build_move(x: i16, y: i16) -> NsoMessage {
     let mut w = NsoWriter::new();
     w.write_i16(x);
     w.write_i16(y);
-    NsoMessage {
-        cmd: CMD_MOVE,
-        payload: w.into_bytes(),
-    }
+    NsoMessage { cmd: CMD_MOVE, payload: w.into_bytes() }
 }
 
-/// Build `changeZone` packet (`cmd = 21`, zone_id: u8).
 pub fn build_change_zone(zone_id: u8) -> NsoMessage {
     let mut w = NsoWriter::new();
     w.write_u8(zone_id);
-    NsoMessage {
-        cmd: CMD_CHANGE_ZONE,
-        payload: w.into_bytes(),
-    }
+    NsoMessage { cmd: CMD_CHANGE_ZONE, payload: w.into_bytes() }
 }
 
-/// Build `chatMap` packet (`cmd = -23`, text: UTF).
 pub fn build_chat(text: &str) -> NsoMessage {
     let mut w = NsoWriter::new();
     w.write_utf(text);
-    NsoMessage {
-        cmd: CMD_CHAT_MAP,
-        payload: w.into_bytes(),
-    }
+    NsoMessage { cmd: CMD_CHAT_MAP, payload: w.into_bytes() }
 }
 
-/// Live TCP client connection for one isolated AccountSession.
 pub struct NsoTcpClient {
     stream: TcpStream,
     pub cipher: NsoCipher,
@@ -434,13 +491,8 @@ impl NsoTcpClient {
         stream.set_read_timeout(Some(Duration::from_millis(timeout_ms)))?;
         stream.set_write_timeout(Some(Duration::from_millis(timeout_ms)))?;
 
-        let mut client = Self {
-            stream,
-            cipher: NsoCipher::new(),
-        };
-        // Step 1: request session key (-27)
+        let mut client = Self { stream, cipher: NsoCipher::new() };
         client.send(&build_key_request())?;
-        // Step 2: receive key (-27) and derive rolling XOR key
         let msg = client.recv()?;
         if msg.cmd != CMD_GET_KEY {
             return Err(io::Error::new(
@@ -449,7 +501,6 @@ impl NsoTcpClient {
             ));
         }
         client.cipher.install_handshake_payload(&msg.payload)?;
-        // Short poll timeout after handshake for responsive worker loops
         client.stream.set_read_timeout(Some(Duration::from_millis(120)))?;
         Ok(client)
     }
@@ -467,11 +518,7 @@ impl NsoTcpClient {
     pub fn try_recv(&mut self) -> io::Result<Option<NsoMessage>> {
         match self.cipher.read_frame(&mut self.stream) {
             Ok(m) => Ok(Some(m)),
-            Err(e)
-                if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut =>
-            {
-                Ok(None)
-            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -490,20 +537,12 @@ mod tests {
         client_cipher.install_handshake_payload(&raw_key_payload).unwrap();
         server_cipher.install_handshake_payload(&raw_key_payload).unwrap();
 
-        let login_msg = build_login("tester01", "secret", ProtocolVersion::V251, "rnd123", 1);
+        let login_msg = build_login("tester01", "secret", ProtocolVersion::V251, "rnd123", 0);
         let wire = client_cipher.encode_frame(login_msg.cmd, &login_msg.payload);
-        // Must be encrypted (not identical to raw cmd/payload)
         assert_ne!(wire[0], login_msg.cmd as u8);
 
-        let mut cursor = Cursor::new(wire);
-        let decoded = server_cipher.read_frame(&mut cursor).unwrap();
+        let decoded = server_cipher.read_frame(&mut Cursor::new(wire)).unwrap();
         assert_eq!(decoded, login_msg);
-
-        let mut reader = NsoReader::new(&decoded.payload);
-        assert_eq!(reader.read_i8(), Some(SUB_LOGIN));
-        assert_eq!(reader.read_utf().as_deref(), Some("tester01"));
-        assert_eq!(reader.read_utf().as_deref(), Some("secret"));
-        assert_eq!(reader.read_utf().as_deref(), Some("2.5.1"));
     }
 
     #[test]

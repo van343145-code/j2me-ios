@@ -1,11 +1,72 @@
 import Foundation
 import Combine
 
+struct NsoServerPreset: Identifiable, Hashable {
+    let id: Int
+    let name: String
+    let host: String
+    let port: UInt16
+    let serverType: UInt8
+
+    static let all: [NsoServerPreset] = [
+        .init(id: 0,  name: "Tekkan (New)",  host: "27.0.12.108",     port: 14445, serverType: 0),
+        .init(id: 1,  name: "Fukiya",        host: "nj5.teamobi.com", port: 14444, serverType: 3),
+        .init(id: 2,  name: "Sensha",        host: "27.0.14.122",     port: 14444, serverType: 0),
+        .init(id: 3,  name: "Tone",          host: "nj5.teamobi.com", port: 14444, serverType: 0),
+        .init(id: 4,  name: "Bokken",        host: "nj1.teamobi.com", port: 14444, serverType: 0),
+        .init(id: 5,  name: "Shuriken",      host: "nj2.teamobi.com", port: 14444, serverType: 0),
+        .init(id: 6,  name: "Tessen",        host: "nj2.teamobi.com", port: 14444, serverType: 1),
+        .init(id: 7,  name: "Kunai",         host: "nj4.teamobi.com", port: 14444, serverType: 0),
+        .init(id: 8,  name: "Katana",        host: "nj3.teamobi.com", port: 14444, serverType: 0),
+        .init(id: 9,  name: "Sanzu",         host: "nj5.teamobi.com", port: 14444, serverType: 1),
+        .init(id: 10, name: "Hirosaki",      host: "nj6.teamobi.com", port: 14444, serverType: 0),
+        .init(id: 11, name: "Haruna (NEW)",  host: "nj8.teamobi.com", port: 14444, serverType: 0),
+        .init(id: 99, name: "Tự nhập IP:Port", host: "",              port: 14444, serverType: 0)
+    ]
+}
+
+struct WorldMobModel: Codable, Identifiable {
+    let id: Int
+    let name: String
+    let lv: Int
+    let hp: Int
+    let max_hp: Int
+    let x: Int
+    let y: Int
+    let dir: Int
+    let is_boss: Bool
+    let boss_kind: Int
+    let hit: Int
+}
+
+struct WorldNpcModel: Codable {
+    let name: String
+    let x: Int
+    let y: Int
+    let head: Int
+}
+
+struct WorldEffectModel: Codable {
+    let kind: Int
+    let x: Int
+    let y: Int
+    let life: Int
+}
+
+struct FloatingDmgModel: Codable {
+    let x: Int
+    let y: Int
+    let txt: String
+    let heal: Bool
+    let life: Int
+}
+
 struct AccountModel: Codable, Identifiable {
     let id: UInt32
     let selected: Bool
     let user: String
     let char: String
+    let server: String
     let ver: String
     let state: String
     let lv: Int
@@ -17,6 +78,7 @@ struct AccountModel: Codable, Identifiable {
     let y: Int
     let dir: Int
     let on_ground: Bool
+    let atk_tick: Int
     let head: Int
     let body: Int
     let leg: Int
@@ -53,6 +115,13 @@ struct CoreSnapshot: Codable {
     let boss_hp: Int
     let dark_map: Bool
     let viewed_id: UInt32?
+    let viewed_tile_id: Int
+    let viewed_target_idx: Int
+    let viewed_chat: String
+    let mobs: [WorldMobModel]
+    let npcs: [WorldNpcModel]
+    let effects: [WorldEffectModel]
+    let dmgs: [FloatingDmgModel]
     let accounts: [AccountModel]
     let logs: [String]
 }
@@ -102,6 +171,7 @@ final class CoreBridge: ObservableObject {
     @Published var darkMapMode: Bool = false
 
     private var timer: Timer?
+    private var fastPolling: Bool = true
 
     init() {
         let assetDir = Bundle.main.resourceURL?.appendingPathComponent("nso_assets").path ?? ""
@@ -109,13 +179,18 @@ final class CoreBridge: ObservableObject {
             nso_core_init(ptr)
         }
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-            self?.refresh()
-        }
+        scheduleTimer(interval: 0.09)
     }
 
     deinit {
         timer?.invalidate()
+    }
+
+    private func scheduleTimer(interval: TimeInterval) {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            self?.refresh()
+        }
     }
 
     func refresh() {
@@ -128,30 +203,23 @@ final class CoreBridge: ObservableObject {
                 self.snapshot = decoded
                 if let vid = decoded.viewed_id {
                     self.lastViewedId = vid
+                    if !self.fastPolling {
+                        self.fastPolling = true
+                        self.scheduleTimer(interval: 0.09)
+                    }
+                } else if self.fastPolling {
+                    // Drop UI polling to 2Hz when game window is closed (ultra low CPU/battery)
+                    self.fastPolling = false
+                    self.scheduleTimer(interval: 0.5)
                 }
             }
         }
     }
 
-    func selectAll(_ checked: Bool) {
-        nso_core_select_all(checked)
-        refresh()
-    }
-
-    func selectRange(_ from: UInt32, _ to: UInt32) {
-        nso_core_select_range(from, to)
-        refresh()
-    }
-
-    func toggleSelect(id: UInt32, checked: Bool) {
-        nso_core_toggle_select(id, checked)
-        refresh()
-    }
-
-    func toggleAutoSingle(id: UInt32) {
-        nso_core_toggle_auto_single(id)
-        refresh()
-    }
+    func selectAll(_ checked: Bool) { nso_core_select_all(checked); refresh() }
+    func selectRange(_ from: UInt32, _ to: UInt32) { nso_core_select_range(from, to); refresh() }
+    func toggleSelect(id: UInt32, checked: Bool) { nso_core_toggle_select(id, checked); refresh() }
+    func toggleAutoSingle(id: UInt32) { nso_core_toggle_auto_single(id); refresh() }
 
     @discardableResult
     func syncAutoSelected(turnOn: Bool) -> UInt32 {
@@ -167,22 +235,76 @@ final class CoreBridge: ObservableObject {
         return count
     }
 
-    func setViewed(_ id: UInt32) {
-        nso_core_set_viewed(id)
+    func setViewed(_ id: UInt32) { nso_core_set_viewed(id); refresh() }
+
+    func control(_ action: String, arg: Int32 = 0) {
+        action.withCString { ptr in nso_core_control_viewed(ptr, arg) }
         refresh()
     }
 
-    func control(_ action: String, arg: Int32 = 0) {
-        action.withCString { ptr in
-            nso_core_control_viewed(ptr, arg)
+    @discardableResult
+    func addAndConnectTcp(
+        user: String,
+        pass: String,
+        charName: String,
+        serverName: String,
+        host: String,
+        port: UInt16,
+        serverType: UInt8,
+        versionIdx: UInt8,
+        connectNow: Bool
+    ) -> UInt32 {
+        let newId = user.withCString { uPtr in
+            pass.withCString { pPtr in
+                charName.withCString { cPtr in
+                    serverName.withCString { sPtr in
+                        host.withCString { hPtr in
+                            nso_core_add_and_connect_tcp(
+                                uPtr, pPtr, cPtr, sPtr, hPtr,
+                                port, serverType, versionIdx, connectNow
+                            )
+                        }
+                    }
+                }
+            }
         }
+        refresh()
+        return newId
+    }
+
+    func connectExistingTcp(
+        accountId: UInt32,
+        host: String,
+        port: UInt16,
+        serverType: UInt8,
+        user: String,
+        pass: String,
+        charName: String,
+        versionIdx: UInt8
+    ) {
+        host.withCString { hPtr in
+            user.withCString { uPtr in
+                pass.withCString { pPtr in
+                    charName.withCString { cPtr in
+                        nso_core_connect_existing_tcp(
+                            accountId, hPtr, port, serverType, uPtr, pPtr, cPtr, versionIdx
+                        )
+                    }
+                }
+            }
+        }
+        refresh()
+    }
+
+    func disconnect(id: UInt32) { nso_core_disconnect(id); refresh() }
+
+    func sendChat(id: UInt32, text: String) {
+        text.withCString { ptr in nso_core_send_chat(id, ptr) }
         refresh()
     }
 
     func bulkImport(_ text: String) -> UInt32 {
-        let n = text.withCString { ptr in
-            nso_core_bulk_import(ptr)
-        }
+        let n = text.withCString { ptr in nso_core_bulk_import(ptr) }
         refresh()
         return n
     }

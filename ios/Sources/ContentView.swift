@@ -3,163 +3,234 @@ import UIKit
 
 struct ContentView: View {
     @StateObject private var bridge = CoreBridge()
+    @StateObject private var bgKeeper = BackgroundKeeper()
+
     @State private var selectedTab = 0
     @State private var isGameFullscreen = false
     @State private var isSleepOLED = false
-    @State private var showBulkImport = false
-    @State private var bulkText = "acc_moi_11||127.0.0.1:14444|251|Ninja11"
+    @State private var showAddLoginSheet = false
+    @State private var showLogsSheet = false
     @State private var toastMsg: String?
 
+    // Add / Login Real Account Form State
+    @State private var loginUser = ""
+    @State private var loginPass = ""
+    @State private var loginChar = ""
+    @State private var loginServerIdx = 0
+    @State private var customHost = ""
+    @State private var customPort = "14444"
+    @State private var loginVersionIdx = 2 // 0=188, 1=217, 2=251
+    @State private var loginConnectNow = true
+    @State private var editingAccountId: UInt32? = nil
+    @State private var bulkImportText = ""
+
     var body: some View {
-        ZStack {
-            VStack(spacing: 0) {
-                // Global Header
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("NSOVTIDOL QLTK")
-                            .font(.headline)
-                        if let s = bridge.snapshot {
-                            Text("Tích \(s.selected_count)/\(s.accounts.count) · Auto \(s.auto_count) · \(s.viewed_id != nil ? "Xem #\(s.viewed_id!)" : "Ẩn 0 FPS")")
-                                .font(.caption.monospaced())
-                                .foregroundColor(.secondary)
-                        }
+        GeometryReader { geo in
+            let isLandscape = geo.size.width > geo.size.height
+            let hasGameOpen = bridge.snapshot?.viewed_id != nil
+            let floatHeight = max(210, min(geo.size.height * 0.39, 310))
+
+            ZStack {
+                if hasGameOpen && isGameFullscreen {
+                    // Fullscreen Responsive Game Window (fills entire screen!)
+                    VStack(spacing: 0) {
+                        GameWindowView(
+                            bridge: bridge,
+                            isFullscreen: $isGameFullscreen,
+                            availableHeight: max(220, geo.size.height - 54)
+                        )
                     }
-                    Spacer()
-                    Button("+ Nhập") { showBulkImport = true }
-                        .font(.caption.bold())
-                        .buttonStyle(.bordered)
-                    Button("Ngủ") {
-                        bridge.setViewed(0)
-                        isSleepOLED = true
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .background(Color.black)
+                } else if isLandscape && hasGameOpen {
+                    // Landscape Split Mode: Game Window Left | 2-Tab QLTK Right
+                    HStack(spacing: 0) {
+                        GameWindowView(
+                            bridge: bridge,
+                            isFullscreen: $isGameFullscreen,
+                            availableHeight: max(200, geo.size.height - 44)
+                        )
+                        .frame(width: geo.size.width * 0.56)
+
+                        Divider()
+
+                        mainQltkColumn(width: geo.size.width * 0.44, showFloatingGame: false, floatHeight: floatHeight)
+                            .frame(width: geo.size.width * 0.44)
                     }
-                    .font(.caption.bold())
-                    .buttonStyle(.bordered)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(UIColor.secondarySystemBackground))
-
-                // Floating On-Demand Game Window (destroyed at 0 FPS when viewed_id == nil)
-                if bridge.snapshot?.viewed_id != nil && !isGameFullscreen {
-                    GameWindowView(bridge: bridge, isFullscreen: $isGameFullscreen)
+                } else {
+                    // Portrait Responsive Mode (auto-fits iPhone SE -> Pro Max!)
+                    mainQltkColumn(width: geo.size.width, showFloatingGame: hasGameOpen, floatHeight: floatHeight)
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
 
-                // 2-TAB MAIN VIEW: Tab 1 = Tài khoản | Tab 2 = Chức năng Auto
-                TabView(selection: $selectedTab) {
-                    accountsTab
-                        .tabItem {
-                            Label("Tài khoản", systemImage: "person.3.fill")
-                        }
-                        .tag(0)
-
-                    autoFeaturesTab
-                        .tabItem {
-                            Label("Chức năng Auto", systemImage: "gearshape.2.fill")
-                        }
-                        .tag(1)
-                }
-            }
-
-            // Fullscreen Game Window Overlay
-            if bridge.snapshot?.viewed_id != nil && isGameFullscreen {
-                VStack {
-                    GameWindowView(bridge: bridge, isFullscreen: $isGameFullscreen)
-                    Spacer()
-                }
-                .background(Color.black.ignoresSafeArea())
-            }
-
-            // OLED Black Screen Sleep Mode (keeps app foreground & sockets alive!)
-            if isSleepOLED {
-                Color.black
-                    .ignoresSafeArea()
-                    .overlay(
-                        VStack(spacing: 12) {
-                            Circle().fill(Color.green).frame(width: 14, height: 14)
-                            Text("Chế độ màn hình tối · Chạy Auto ẩn")
-                                .font(.headline)
-                                .foregroundColor(.white)
-                            if let s = bridge.snapshot {
-                                Text("\(s.auto_count)/\(s.accounts.count) TK đang Auto ẩn · GPU 0 FPS · Yên: \(s.total_yen)")
-                                    .font(.caption.monospaced())
-                                    .foregroundColor(.gray)
+                // OLED Black Screen Sleep Mode
+                if isSleepOLED {
+                    Color.black
+                        .ignoresSafeArea()
+                        .overlay(
+                            VStack(spacing: 12) {
+                                Circle().fill(Color.green).frame(width: 14, height: 14)
+                                Text("Chế độ màn hình tối · Chạy Auto ẩn")
+                                    .font(.headline)
+                                    .foregroundColor(.white)
+                                if let s = bridge.snapshot {
+                                    Text("\(s.auto_count)/\(s.accounts.count) TK Auto ẩn · GPU 0 FPS · Yên: \(s.total_yen)")
+                                        .font(.caption.monospaced())
+                                        .foregroundColor(.gray)
+                                }
+                                Text(bgKeeper.isActive ? "Audio giữ nền: ĐANG BẬT (Khóa màn hình vẫn chạy)" : "Mẹo: Bật Chạy nền ở thanh trên để khóa màn hình")
+                                    .font(.caption2)
+                                    .foregroundColor(.green)
+                                Text("Chạm bất kỳ đâu để mở sáng")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .padding(.top, 14)
                             }
-                            Text("Chạm bất kỳ đâu để mở sáng")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .padding(.top, 16)
-                        }
-                    )
-                    .onTapGesture {
-                        isSleepOLED = false
-                    }
-            }
+                            .padding()
+                        )
+                        .onTapGesture { isSleepOLED = false }
+                }
 
-            // Toast banner
-            if let msg = toastMsg {
-                VStack {
-                    Text(msg)
-                        .font(.caption.bold())
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color.blue)
-                        .foregroundColor(.white)
-                        .cornerRadius(12)
-                        .padding(.top, 56)
-                    Spacer()
+                // Toast Banner
+                if let msg = toastMsg {
+                    VStack {
+                        Text(msg)
+                            .font(.caption.bold())
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.blue)
+                            .foregroundColor(.white)
+                            .cornerRadius(12)
+                            .padding(.top, 52)
+                            .padding(.horizontal, 16)
+                        Spacer()
+                    }
                 }
             }
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
+            bgKeeper.setEnabled(true)
         }
-        .sheet(isPresented: $showBulkImport) {
-            NavigationView {
-                VStack(spacing: 12) {
-                    Text("Mỗi dòng 1 TK: user|pass|host:port|ver|char")
+        .sheet(isPresented: $showAddLoginSheet) {
+            addOrConnectAccountSheet
+        }
+        .sheet(isPresented: $showLogsSheet) {
+            logsSheet
+        }
+    }
+
+    // MARK: - Responsive Main QLTK Column
+    private func mainQltkColumn(width: CGFloat, showFloatingGame: Bool, floatHeight: CGFloat) -> some View {
+        let isCompact = width < 385
+        return VStack(spacing: 0) {
+            // Compact Adaptive Top Header
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("NSOVTIDOL QLTK")
+                        .font(isCompact ? .subheadline.bold() : .headline)
+                        .lineLimit(1)
+                    if let s = bridge.snapshot {
+                        Text("Tích \(s.selected_count)/\(s.accounts.count) · Auto \(s.auto_count) · \(s.viewed_id != nil ? "Xem #\(s.viewed_id!)" : "0 FPS")")
+                            .font(.system(size: isCompact ? 10 : 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                Spacer(minLength: 4)
+
+                Button {
+                    bgKeeper.setEnabled(!bgKeeper.isActive)
+                    flashToast(bgKeeper.isActive ? "Đã BẬT Audio giữ chạy nền khi tắt màn hình!" : "Đã TẮT giữ chạy nền")
+                } label: {
+                    Image(systemName: bgKeeper.isActive ? "waveform.circle.fill" : "waveform.circle")
+                        .font(.body)
+                        .foregroundColor(bgKeeper.isActive ? Color.green : Color.gray)
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    showLogsSheet = true
+                } label: {
+                    Image(systemName: "terminal")
                         .font(.caption)
-                        .foregroundColor(.secondary)
-                    TextEditor(text: $bulkText)
-                        .font(.caption.monospaced())
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.4)))
-                    Button("Thêm vào QLTK") {
-                        let added = bridge.bulkImport(bulkText)
-                        showBulkImport = false
-                        flashToast("Đã thêm +\(added) tài khoản!")
-                    }
-                    .buttonStyle(.borderedProminent)
                 }
-                .padding()
-                .navigationTitle("Nhập hàng loạt TK")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Đóng") { showBulkImport = false }
-                    }
+                .buttonStyle(.bordered)
+
+                Button {
+                    editingAccountId = nil
+                    showAddLoginSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.caption.bold())
                 }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    bridge.setViewed(0)
+                    isSleepOLED = true
+                } label: {
+                    Image(systemName: "moon.zzz.fill")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color(UIColor.secondarySystemBackground))
+
+            // Floating Game Window (automatically sized to phone screen height!)
+            if showFloatingGame {
+                GameWindowView(bridge: bridge, isFullscreen: $isGameFullscreen, availableHeight: floatHeight)
+            }
+
+            // 2-TAB MAIN VIEW
+            TabView(selection: $selectedTab) {
+                accountsTab(isCompact: isCompact)
+                    .tabItem {
+                        Label("Tài khoản", systemImage: "person.3.fill")
+                    }
+                    .tag(0)
+
+                autoFeaturesTab
+                    .tabItem {
+                        Label("Chức năng Auto", systemImage: "gearshape.2.fill")
+                    }
+                    .tag(1)
             }
         }
     }
 
-    // MARK: - TAB 1: TÀI KHOẢN (10 TK + Checkbox + Sync Start/Stop)
-    private var accountsTab: some View {
+    // MARK: - TAB 1: TÀI KHOẢN (Responsive 2-Tier Cards, Zero Overflow!)
+    private func accountsTab(isCompact: Bool) -> some View {
         let snap = bridge.snapshot
         let accounts = snap?.accounts ?? []
         let selCount = snap?.selected_count ?? 0
         let allSelected = !accounts.isEmpty && selCount == accounts.count
 
         return VStack(spacing: 8) {
-            // Selection + Sync Auto Toolbar
+            // Selection + Sync Auto Control Card
             VStack(spacing: 8) {
-                HStack {
+                HStack(spacing: 6) {
                     Button {
                         bridge.selectAll(!allSelected)
                     } label: {
-                        Label("Tích hết (\(selCount)/\(accounts.count))", systemImage: allSelected ? "checkmark.square.fill" : "square")
-                            .font(.subheadline.bold())
+                        HStack(spacing: 5) {
+                            Image(systemName: allSelected ? "checkmark.square.fill" : "square")
+                            Text("Tích hết (\(selCount)/\(accounts.count))")
+                                .font(.caption.bold())
+                                .lineLimit(1)
+                        }
                     }
                     Spacer()
-                    Button("1-5") { bridge.selectRange(1, 5) }.font(.caption).buttonStyle(.bordered)
-                    Button("6-10") { bridge.selectRange(6, 10) }.font(.caption).buttonStyle(.bordered)
+                    Button("1-5") { bridge.selectRange(1, 5) }
+                        .font(.caption2.bold())
+                        .buttonStyle(.bordered)
+                    Button("6-10") { bridge.selectRange(6, 10) }
+                        .font(.caption2.bold())
+                        .buttonStyle(.bordered)
                 }
 
                 HStack(spacing: 8) {
@@ -169,6 +240,8 @@ struct ContentView: View {
                     } label: {
                         Text("▶ Bật Auto đồng bộ (\(selCount))")
                             .font(.caption.bold())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -179,6 +252,8 @@ struct ContentView: View {
                     } label: {
                         Text("■ Tắt Auto (\(selCount))")
                             .font(.caption.bold())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -188,68 +263,117 @@ struct ContentView: View {
             .background(Color(UIColor.secondarySystemBackground))
             .cornerRadius(12)
             .padding(.horizontal, 10)
-            .padding(.top, 8)
+            .padding(.top, 6)
 
-            // Account List
-            List(accounts) { acc in
-                let isViewing = snap?.viewed_id == acc.id
-                HStack(spacing: 8) {
-                    Button {
-                        bridge.toggleSelect(id: acc.id, checked: !acc.selected)
-                    } label: {
-                        Image(systemName: acc.selected ? "checkmark.square.fill" : "square")
-                            .foregroundColor(acc.selected ? .blue : .secondary)
-                            .font(.title3)
+            // Responsive Scrollable 2-Tier Account Cards
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(accounts) { acc in
+                        accountCard(acc: acc, isViewing: snap?.viewed_id == acc.id, isCompact: isCompact)
                     }
-                    .buttonStyle(.plain)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(acc.auto ? Color.green : Color.orange)
-                                .frame(width: 8, height: 8)
-                            Text("#\(acc.id) \(acc.user)")
-                                .font(.subheadline.bold())
-                                .lineLimit(1)
-                            Text("\(acc.yen)y")
-                                .font(.caption.monospaced())
-                                .foregroundColor(.orange)
-                        }
-                        Text("\(acc.map_name) K\(acc.zone) · H<\(acc.hp_min)% M<\(acc.mp_min)% · (\(acc.x),\(acc.y))")
-                            .font(.caption2.monospaced())
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-
-                    Button(acc.auto ? "BẬT" : "TẮT") {
-                        bridge.toggleAutoSingle(id: acc.id)
-                    }
-                    .font(.caption2.bold())
-                    .buttonStyle(.bordered)
-                    .tint(acc.auto ? Color.blue : Color.gray)
-
-                    Button(isViewing ? "Ẩn" : "Xem") {
-                        bridge.setViewed(isViewing ? 0 : acc.id)
-                    }
-                    .font(.caption2.bold())
-                    .buttonStyle(.borderedProminent)
-                    .tint(isViewing ? Color.blue : Color.gray)
                 }
-                .opacity(acc.selected ? 1.0 : 0.65)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 12)
             }
-            .listStyle(.plain)
         }
     }
 
-    // MARK: - TAB 2: CHỨC NĂNG AUTO (Đồng bộ cho tất cả TK đã tích)
+    private func accountCard(acc: AccountModel, isViewing: Bool, isCompact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            // Tier 1: Checkbox + User + Server Badge + Yen
+            HStack(spacing: 8) {
+                Button {
+                    bridge.toggleSelect(id: acc.id, checked: !acc.selected)
+                } label: {
+                    Image(systemName: acc.selected ? "checkmark.square.fill" : "square")
+                        .foregroundColor(acc.selected ? Color.blue : Color.gray)
+                        .font(.title3)
+                }
+                .buttonStyle(.plain)
+
+                Circle()
+                    .fill(acc.state == "OFFLINE" ? Color.gray : (acc.auto ? Color.green : Color.orange))
+                    .frame(width: 8, height: 8)
+
+                Text("#\(acc.id) \(acc.user)")
+                    .font(isCompact ? .caption.bold() : .subheadline.bold())
+                    .lineLimit(1)
+
+                Text(acc.state == "ONLINE_TCP" ? "TCP·v\(acc.ver)" : "v\(acc.ver)")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(acc.state == "ONLINE_TCP" ? Color.green.opacity(0.2) : Color.secondary.opacity(0.15))
+                    .foregroundColor(acc.state == "ONLINE_TCP" ? Color.green : Color.secondary)
+                    .cornerRadius(4)
+
+                Spacer(minLength: 4)
+
+                Text("\(acc.yen)y")
+                    .font(.caption.monospaced().bold())
+                    .foregroundColor(.orange)
+                    .lineLimit(1)
+            }
+
+            // Tier 2: Full-width Map / Zone / HP-MP / Server Note
+            Text("\(acc.map_name) K\(acc.zone) · HP \(acc.hp)%(<\(acc.hp_min)%) · MP \(acc.mp)%(<\(acc.mp_min)%) · \(acc.note)")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            // Tier 3: Clean Equal-Width Action Buttons (never squeezed!)
+            HStack(spacing: 6) {
+                Button {
+                    editingAccountId = acc.id
+                    loginUser = acc.user
+                    loginChar = acc.char
+                    showAddLoginSheet = true
+                } label: {
+                    Text(acc.state == "ONLINE_TCP" ? "Đổi SV" : "Đăng nhập")
+                        .font(.caption2.bold())
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    bridge.toggleAutoSingle(id: acc.id)
+                } label: {
+                    Text(acc.auto ? "Auto: BẬT" : "Auto: TẮT")
+                        .font(.caption2.bold())
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(acc.auto ? Color.green : Color.gray)
+
+                Button {
+                    bridge.setViewed(isViewing ? 0 : acc.id)
+                } label: {
+                    Text(isViewing ? "Ẩn Game" : "Mở Game")
+                        .font(.caption2.bold())
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(isViewing ? Color.blue : Color.indigo)
+            }
+        }
+        .padding(10)
+        .background(Color(UIColor.secondarySystemBackground))
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(isViewing ? Color.blue : Color.gray.opacity(0.25), lineWidth: isViewing ? 1.5 : 1)
+        )
+        .opacity(acc.selected ? 1.0 : 0.7)
+    }
+
+    // MARK: - TAB 2: CHỨC NĂNG AUTO (Đồng bộ 1 chạm cho tất cả TK đã tích)
     private var autoFeaturesTab: some View {
         let selCount = bridge.snapshot?.selected_count ?? 0
         return Form {
             Section {
                 HStack {
-                    Text("Đang chọn: \(selCount) TK")
+                    Text("Đang tích chọn: \(selCount) TK")
                         .font(.subheadline.bold())
                     Spacer()
                     Button("Chọn lại TK") { selectedTab = 0 }
@@ -284,6 +408,8 @@ struct ContentView: View {
                     Text("Làng Tone (Map 22)").tag(22)
                     Text("Làng Haruna (Map 27)").tag(27)
                     Text("Trường Hirosaki (Map 1)").tag(1)
+                    Text("Rừng Đào (Map 38)").tag(38)
+                    Text("Thác Sương (Map 72)").tag(72)
                 }
                 Stepper("Khu: \(bridge.autoForm.zoneId)", value: $bridge.autoForm.zoneId, in: 0...29)
                 Toggle("Tự tàn sát (ZTrainSetup)", isOn: $bridge.autoForm.atk)
@@ -309,9 +435,147 @@ struct ContentView: View {
         }
     }
 
+    // MARK: - Real NSO Server Login / Add Account Sheet
+    private var addOrConnectAccountSheet: some View {
+        let preset = NsoServerPreset.all.first(where: { $0.id == loginServerIdx }) ?? NsoServerPreset.all[0]
+        return NavigationView {
+            Form {
+                Section("Máy chủ NSO (từ VTServerBootstrap)") {
+                    Picker("Chọn Server", selection: $loginServerIdx) {
+                        ForEach(NsoServerPreset.all) { sv in
+                            Text(sv.host.isEmpty ? sv.name : "\(sv.name) (\(sv.host):\(sv.port))").tag(sv.id)
+                        }
+                    }
+                    if preset.id == 99 {
+                        TextField("IP / Domain server", text: $customHost)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        TextField("Port (mặc định 14444)", text: $customPort)
+                            .keyboardType(.numberPad)
+                    }
+                    Picker("Phiên bản giao thức", selection: $loginVersionIdx) {
+                        Text("188 · 1.8.8").tag(0)
+                        Text("217 · 2.1.7").tag(1)
+                        Text("251 · 2.5.1").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section("Thông tin tài khoản thật") {
+                    TextField("Tài khoản (Username)", text: $loginUser)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    SecureField("Mật khẩu (Password)", text: $loginPass)
+                    TextField("Tên nhân vật (tự chọn nếu nhập)", text: $loginChar)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Toggle("Kết nối TCP thật tới Server ngay", isOn: $loginConnectNow)
+                }
+
+                Section {
+                    Button {
+                        let host = preset.id == 99 ? customHost.trimmingCharacters(in: .whitespaces) : preset.host
+                        let port = preset.id == 99 ? (UInt16(customPort) ?? 14444) : preset.port
+                        if let eid = editingAccountId {
+                            bridge.connectExistingTcp(
+                                accountId: eid,
+                                host: host,
+                                port: port,
+                                serverType: preset.serverType,
+                                user: loginUser,
+                                pass: loginPass,
+                                charName: loginChar,
+                                versionIdx: UInt8(loginVersionIdx)
+                            )
+                            bridge.setViewed(eid)
+                            flashToast("Đang kết nối TCP #\(eid) tới \(preset.name)...")
+                        } else {
+                            let newId = bridge.addAndConnectTcp(
+                                user: loginUser.isEmpty ? "tk_moi" : loginUser,
+                                pass: loginPass,
+                                charName: loginChar,
+                                serverName: preset.name,
+                                host: host,
+                                port: port,
+                                serverType: preset.serverType,
+                                versionIdx: UInt8(loginVersionIdx),
+                                connectNow: loginConnectNow
+                            )
+                            bridge.setViewed(newId)
+                            flashToast("Đã thêm #\(newId) & kết nối \(preset.name)!")
+                        }
+                        showAddLoginSheet = false
+                    } label: {
+                        Text(editingAccountId != nil ? "Kết nối TCP thật ngay" : "Thêm & Đăng nhập Server")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    if let eid = editingAccountId {
+                        Button(role: .destructive) {
+                            bridge.disconnect(id: eid)
+                            flashToast("Đã ngắt kết nối TK #\(eid)")
+                            showAddLoginSheet = false
+                        } label: {
+                            Text("Ngắt kết nối TCP")
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+
+                if editingAccountId == nil {
+                    Section("Nhập nhanh nhiều TK (user|pass|ip:port|251|char)") {
+                        TextEditor(text: $bulkImportText)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(minHeight: 72)
+                        Button {
+                            let added = bridge.bulkImport(bulkImportText)
+                            bulkImportText = ""
+                            flashToast("Đã nhập nhanh \(added) tài khoản!")
+                            showAddLoginSheet = false
+                        } label: {
+                            Text("Nhập danh sách tài khoản")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(bulkImportText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .navigationTitle(editingAccountId != nil ? "Đăng nhập TK #\(editingAccountId!)" : "Thêm & Đăng nhập TK")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { showAddLoginSheet = false }
+                }
+            }
+        }
+    }
+
+    // MARK: - Live Core / TCP Packet Log Sheet
+    private var logsSheet: some View {
+        NavigationView {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(bridge.snapshot?.logs ?? [], id: \.self) { line in
+                        Text(line)
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Log Socket & Core")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { showLogsSheet = false }
+                }
+            }
+        }
+    }
+
     private func flashToast(_ message: String) {
         toastMsg = message
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
             if toastMsg == message { toastMsg = nil }
         }
     }

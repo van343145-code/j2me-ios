@@ -85,7 +85,7 @@ fn main() {
                 let user = p[3].to_string();
                 let pass = p[4].to_string();
                 let ver = ProtocolVersion::from_str_code(p.get(5).copied().unwrap_or("251"));
-                spawn_live_tcp_session(Arc::clone(&shared), id, host, port_num, user, pass, String::new(), ver);
+                spawn_live_tcp_session(Arc::clone(&shared), id, host, port_num, 0, user, pass, String::new(), ver);
                 println!("Dang khoi chay phien TCP that cho TK #{}...", id);
             } else {
                 println!("Cu phap: connect <id> <host:port> <user> <pass> [188|217|251]");

@@ -402,24 +402,46 @@ pub struct MapRegistry {
 impl MapRegistry {
     pub fn load_from_dir(dir: &Path) -> Self {
         let mut maps = HashMap::new();
-        let presets: &[(u16, u8, &str)] = &[
-            (1, 1, "Trường Hirosaki"),
-            (10, 1, "Làng Kojin"),
-            (22, 2, "Làng Tone"),
-            (27, 2, "Làng Haruna"),
-            (38, 2, "Rừng Đào"),
-            (72, 2, "Thác Sương"),
-        ];
-        for &(mid, tid, name) in presets {
-            let candidates = [
-                dir.join(mid.to_string()),
-                dir.join(format!("map_{}.bin", mid)),
-            ];
-            for path in &candidates {
-                if let Ok(bytes) = fs::read(path) {
-                    if let Some(tm) = TileMap::from_bytes(mid, tid, name, &bytes) {
-                        maps.insert(mid, tm);
-                        break;
+        let known: HashMap<u16, (u8, &str)> = HashMap::from([
+            (0, (2, "Khu Rừng Xanh")),
+            (1, (1, "Trường Hirosaki")),
+            (10, (1, "Làng Kojin")),
+            (17, (1, "Làng Sanzu")),
+            (22, (2, "Làng Tone")),
+            (27, (2, "Làng Haruna")),
+            (32, (2, "Làng Chakumi")),
+            (38, (2, "Rừng Đào")),
+            (43, (3, "Làng Echigo")),
+            (48, (3, "Làng Oshin")),
+            (72, (2, "Thác Sương")),
+        ]);
+        let search_dirs = [dir.to_path_buf(), dir.join("maps")];
+        for sdir in &search_dirs {
+            if let Ok(entries) = fs::read_dir(sdir) {
+                for ent in entries.flatten() {
+                    let fname = ent.file_name().to_string_lossy().into_owned();
+                    let mid_opt = fname
+                        .strip_prefix("map_")
+                        .and_then(|s| s.strip_suffix(".bin"))
+                        .unwrap_or(&fname)
+                        .parse::<u16>()
+                        .ok();
+                    if let Some(mid) = mid_opt {
+                        if maps.contains_key(&mid) {
+                            continue;
+                        }
+                        if let Ok(bytes) = fs::read(ent.path()) {
+                            let max_tile = bytes.iter().skip(2).copied().max().unwrap_or(0);
+                            let (tid, name) = if let Some(&(t, n)) = known.get(&mid) {
+                                (t, n.to_string())
+                            } else {
+                                let guessed_tid = if max_tile <= 120 { 1 } else { 2 };
+                                (guessed_tid, format!("Map {}", mid))
+                            };
+                            if let Some(tm) = TileMap::from_bytes(mid, tid, name, &bytes) {
+                                maps.insert(mid, tm);
+                            }
+                        }
                     }
                 }
             }

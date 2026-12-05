@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v1.0.0"
+          TAG="nsovtidol-qltk-v1.1.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v1.0.0 (.ipa) — 5-Layer Real Engine" \
-            --notes "Viết lại toàn bộ theo kiến trúc 5 tầng (Shared / Core / Host / Viewer / iOS) từ source NSOVTIDOL của bạn: Xóa sạch acc giả SIM, lưu trữ bền vững tài khoản/server/proxy trên iPhone, giao thức thật đầy đủ (XOR -27, SOCKS5/HTTP Proxy, ClientInfo/Login, CharSelect, ME_LOAD_ALL, MAP_INFO đủ 6 header, Move/Attack/Pick/UseItem/ChangeZone/NPC/Chat/Revive), 4 Tab QLTK Responsive (Tài khoản, Cấu hình Auto 161 Map, Proxy, Cài đặt/Server) + GameViewScreen toàn màn hình gắn trực tiếp phiên thật + Audio chạy nền."
+            --title "NSOVTIDOL QLTK iOS v1.1.0 (.ipa) — Full 334 Game Assets, Real vData/PartInfo & 20Hz Terrain Controls" \
+            --notes "Đóng gói đủ toàn bộ 334 tài nguyên thật từ NSOVTIDOL.jar (161 map, 54 lớp nền bg0..3 theo đúng bảng 17 bầu trời Class_cn, 5 bộ tileset t/1..5 + dark_t/1..4 + mini_1..5 minimap thật, Big0..Big4, 28 HD HUD, u/wpt1 cổng chuyển map, Boss del5/9/10). Giải mã thật vData/vMap/vSkill/vItem (tên Tiếng Việt thật & icon/PartInfo thật cho Nhân vật/NPC/Quái/Skill/Túi đồ) + bộ điều khiển di chuyển mượt 20Hz bám địa hình Class_cs (Analog kéo liên tục, Chạm đất/Quái/NPC/Đồ tự chạy tới + nhảy bậc thang) + Chế độ thử địa hình 161 Map thật."

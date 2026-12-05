@@ -1,11 +1,10 @@
-//! Multi-Account HostRuntime & Viewer Scene Bridge (NsoNST.Host + NsoNST.Viewer equivalent).
-//! Zero fake accounts or simulated gameplay: manages real accounts, servers, proxies,
-//! live TCP sessions, global config sync, groups, and on-demand Viewer snapshots (0 FPS when unbound).
+//! Multi-Account HostRuntime & Real-Data Viewer Bridge (with GameDataDb + smooth 20Hz terrain controller).
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use crate::gamedata::{GameDataDb, SmallImgRect};
 use crate::net::test_proxy_connection;
 use crate::session::spawn_session_thread;
 use crate::shared::{
@@ -13,11 +12,12 @@ use crate::shared::{
     ProxyKind, ServerEntry,
 };
 use crate::terrain::MapRegistry;
-use crate::world::{LiveWorld, OutgoingAction, SessionPhase};
+use crate::world::{LiveWorld, OutgoingAction, PendingInteract, SessionPhase};
 
 pub struct HostRuntime {
     pub persistence: Persistence,
     pub maps: MapRegistry,
+    pub gamedata: GameDataDb,
     pub accounts: Vec<AccountRecord>,
     pub servers: Vec<ServerEntry>,
     pub proxies: Vec<ProxyEntry>,
@@ -34,10 +34,69 @@ pub struct HostRuntime {
     next_gen: u64,
 }
 
+fn push_small_rect_json(o: &mut String, rect: Option<SmallImgRect>, img_id: i16, dx: i16, dy: i16) {
+    if let Some(r) = rect {
+        o.push_str(&format!(
+            "{{\"id\":{},\"b\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"dx\":{},\"dy\":{}}}",
+            img_id, r.big_idx, r.x, r.y, r.w, r.h, dx, dy
+        ));
+    } else if img_id >= 0 {
+        o.push_str(&format!(
+            "{{\"id\":{},\"b\":-1,\"x\":0,\"y\":0,\"w\":0,\"h\":0,\"dx\":{},\"dy\":{}}}",
+            img_id, dx, dy
+        ));
+    } else {
+        o.push_str("null");
+    }
+}
+
+/// Exact Class_kd.ea (CharInfo) frame table from NSOVTIDOL Java source!
+/// Each entry: [(slot, ox, oy); 4] for [Head, Leg, Body, Weapon].
+/// Draw coords (Class_ln.java): dir=1 -> (x + ox + dx, footY - oy + dy); dir=-1 -> (x - ox - dx - w, footY - oy + dy).
+const CHAR_INFO_FRAMES: [[(usize, i16, i16); 4]; 10] = [
+    [(0, -10, 32), (1, -7, 7),  (1, -11, 15), (1, -9, 45)],  // 0: Stand 0 (ea[0])
+    [(0, -10, 33), (1, -7, 7),  (1, -11, 16), (1, -9, 46)],  // 1: Stand 1 (ea[1])
+    [(1, -10, 33), (2, -10, 11),(2, -9, 16),  (1, -12, 49)], // 2: Run 0 (ea[2])
+    [(1, -10, 32), (3, -11, 9), (3, -11, 16), (1, -13, 47)], // 3: Run 1 (ea[3])
+    [(1, -10, 34), (4, -9, 9),  (4, -8, 16),  (1, -12, 47)], // 4: Run 2 (ea[4])
+    [(1, -10, 34), (5, -11, 11),(5, -10, 17), (1, -13, 49)], // 5: Run 3 (ea[5])
+    [(1, -10, 33), (6, -9, 9),  (6, -8, 16),  (1, -12, 47)], // 6: Run 4 (ea[6])
+    [(0, -9, 36),  (7, -5, 15), (7, -10, 21), (1, -8, 49)],  // 7: Jump (ea[7])
+    [(0, -9, 35),  (8, -4, 13), (8, -14, 27), (1, -9, 49)],  // 8: Fall (ea[12])
+    [(0, -9, 31),  (9, -11, 8), (10, -10, 17),(0, 0, 0)],    // 9: Attack (ea[13])
+];
+
+fn push_part_set_json(o: &mut String, db: &GameDataDb, head: i16, body: i16, leg: i16, weapon: i16, cf_idx: usize) {
+    let cf = &CHAR_INFO_FRAMES[cf_idx.min(CHAR_INFO_FRAMES.len() - 1)];
+    let (sh, h_ox, h_oy) = cf[0];
+    let (sl, l_ox, l_oy) = cf[1];
+    let (sb, b_ox, b_oy) = cf[2];
+    let (sw, w_ox, w_oy) = cf[3];
+    o.push('{');
+    o.push_str("\"h\":");
+    if let Some((id, dx, dy, r)) = db.resolve_part_frame(head, sh) {
+        push_small_rect_json(o, r, id, h_ox + dx as i16, -h_oy + dy as i16);
+    } else { o.push_str("null"); }
+    o.push_str(",\"b\":");
+    if let Some((id, dx, dy, r)) = db.resolve_part_frame(body, sb) {
+        push_small_rect_json(o, r, id, b_ox + dx as i16, -b_oy + dy as i16);
+    } else { o.push_str("null"); }
+    o.push_str(",\"l\":");
+    if let Some((id, dx, dy, r)) = db.resolve_part_frame(leg, sl) {
+        push_small_rect_json(o, r, id, l_ox + dx as i16, -l_oy + dy as i16);
+    } else { o.push_str("null"); }
+    o.push_str(",\"w\":");
+    if let Some((id, dx, dy, r)) = db.resolve_part_frame(weapon, sw) {
+        push_small_rect_json(o, r, id, w_ox + dx as i16, -w_oy + dy as i16);
+    } else { o.push_str("null"); }
+    o.push('}');
+}
+
 impl HostRuntime {
     pub fn new(assets_dir: &Path, data_dir: &Path) -> Self {
         let persistence = Persistence::new(data_dir);
         let maps = MapRegistry::load_from_dir(assets_dir);
+        let gamedata = GameDataDb::load_from_cache(data_dir);
         let accounts = persistence.load_accounts();
         let servers = persistence.load_servers();
         let proxies = persistence.load_proxies();
@@ -57,6 +116,7 @@ impl HostRuntime {
         let mut rt = Self {
             persistence,
             maps,
+            gamedata,
             accounts,
             servers,
             proxies,
@@ -73,19 +133,15 @@ impl HostRuntime {
             next_gen: 1,
         };
         rt.push_global_log(format!(
-            "[HOST] Sẵn sàng · {} TK đã lưu · {} Server · {} Proxy · {} Map thật",
-            rt.accounts.len(),
-            rt.servers.len(),
-            rt.proxies.len(),
-            rt.maps.len()
+            "[HOST] Sẵn sàng · {} TK · {} Server · {} Proxy · {} Map thật · {} SmallImg · {} Part",
+            rt.accounts.len(), rt.servers.len(), rt.proxies.len(),
+            rt.maps.len(), rt.gamedata.small_imgs.len(), rt.gamedata.parts.len()
         ));
         rt
     }
 
     pub fn push_global_log(&mut self, msg: String) {
-        if self.global_logs.len() >= 80 {
-            self.global_logs.pop_front();
-        }
+        if self.global_logs.len() >= 80 { self.global_logs.pop_front(); }
         self.global_logs.push_back(msg);
     }
 
@@ -111,29 +167,14 @@ impl HostRuntime {
     // ======================= ACCOUNT CRUD =======================
 
     pub fn add_account(
-        &mut self,
-        user: String,
-        pass: String,
-        char_name: String,
-        server_id: u32,
-        version: ProtocolVersion,
-        proxy_id: u32,
-        group_name: String,
+        &mut self, user: String, pass: String, char_name: String,
+        server_id: u32, version: ProtocolVersion, proxy_id: u32, group_name: String,
     ) -> u32 {
         let id = self.next_account_id;
         self.next_account_id += 1;
         let rec = AccountRecord {
-            id,
-            selected: false,
-            user: user.clone(),
-            pass,
-            char_name: char_name.clone(),
-            server_id,
-            version,
-            proxy_id,
-            group_name,
-            auto_enabled: true,
-            config: self.global_config.clone(),
+            id, selected: false, user: user.clone(), pass, char_name: char_name.clone(),
+            server_id, version, proxy_id, group_name, auto_enabled: true, config: self.global_config.clone(),
         };
         let mut w = LiveWorld::default();
         w.char_name = char_name;
@@ -145,21 +186,12 @@ impl HostRuntime {
     }
 
     pub fn update_account(
-        &mut self,
-        id: u32,
-        user: String,
-        pass: String,
-        char_name: String,
-        server_id: u32,
-        version: ProtocolVersion,
-        proxy_id: u32,
-        group_name: String,
+        &mut self, id: u32, user: String, pass: String, char_name: String,
+        server_id: u32, version: ProtocolVersion, proxy_id: u32, group_name: String,
     ) {
         if let Some(a) = self.accounts.iter_mut().find(|x| x.id == id) {
             a.user = user;
-            if !pass.is_empty() {
-                a.pass = pass;
-            }
+            if !pass.is_empty() { a.pass = pass; }
             a.char_name = char_name;
             a.server_id = server_id;
             a.version = version;
@@ -174,9 +206,7 @@ impl HostRuntime {
         self.accounts.retain(|a| a.id != id);
         self.worlds.remove(&id);
         self.action_queues.remove(&id);
-        if self.viewed_account_id == Some(id) {
-            self.viewed_account_id = None;
-        }
+        if self.viewed_account_id == Some(id) { self.viewed_account_id = None; }
         self.persistence.save_accounts(&self.accounts);
         self.push_global_log(format!("[TK] Đã xóa #{}", id));
     }
@@ -185,9 +215,7 @@ impl HostRuntime {
         let mut count = 0u32;
         for line in raw.lines() {
             let t = line.trim();
-            if t.is_empty() || t.starts_with('#') {
-                continue;
-            }
+            if t.is_empty() || t.starts_with('#') { continue; }
             let sep = if t.contains('|') { '|' } else { ':' };
             let parts: Vec<&str> = t.split(sep).map(|s| s.trim()).collect();
             let user = parts.first().copied().unwrap_or("");
@@ -205,9 +233,7 @@ impl HostRuntime {
     pub fn start_account(shared: &Arc<Mutex<HostRuntime>>, account_id: u32) {
         let gen = {
             let Ok(mut h) = shared.lock() else { return };
-            if !h.accounts.iter().any(|a| a.id == account_id) {
-                return;
-            }
+            if !h.accounts.iter().any(|a| a.id == account_id) { return; }
             let g = h.next_gen;
             h.next_gen += 1;
             h.session_gens.insert(account_id, g);
@@ -230,15 +256,11 @@ impl HostRuntime {
     // ======================= SELECTION & BULK OPS =======================
 
     pub fn set_select(&mut self, id: u32, selected: bool) {
-        if let Some(a) = self.accounts.iter_mut().find(|x| x.id == id) {
-            a.selected = selected;
-        }
+        if let Some(a) = self.accounts.iter_mut().find(|x| x.id == id) { a.selected = selected; }
     }
 
     pub fn select_all(&mut self, selected: bool) {
-        for a in &mut self.accounts {
-            a.selected = selected;
-        }
+        for a in &mut self.accounts { a.selected = selected; }
     }
 
     pub fn toggle_auto(&mut self, id: u32) {
@@ -255,10 +277,7 @@ impl HostRuntime {
     pub fn set_auto_selected(&mut self, turn_on: bool) -> u32 {
         let mut n = 0;
         for a in &mut self.accounts {
-            if a.selected {
-                a.auto_enabled = turn_on;
-                n += 1;
-            }
+            if a.selected { a.auto_enabled = turn_on; n += 1; }
         }
         self.persistence.save_accounts(&self.accounts);
         n
@@ -267,10 +286,7 @@ impl HostRuntime {
     pub fn set_group_selected(&mut self, group_name: String) -> u32 {
         let mut n = 0;
         for a in &mut self.accounts {
-            if a.selected {
-                a.group_name = group_name.clone();
-                n += 1;
-            }
+            if a.selected { a.group_name = group_name.clone(); n += 1; }
         }
         self.persistence.save_accounts(&self.accounts);
         n
@@ -282,10 +298,7 @@ impl HostRuntime {
         let mut applied = 0u32;
         if apply_to_selected {
             for a in &mut self.accounts {
-                if a.selected {
-                    a.config = cfg.clone();
-                    applied += 1;
-                }
+                if a.selected { a.config = cfg.clone(); applied += 1; }
             }
             self.persistence.save_accounts(&self.accounts);
             self.push_global_log(format!("[CẤU HÌNH] Đã lưu & áp cho {} TK đã chọn", applied));
@@ -319,9 +332,7 @@ impl HostRuntime {
         let id = self.next_proxy_id;
         self.next_proxy_id += 1;
         self.proxies.push(ProxyEntry {
-            id, name, kind, host, port, user, pass,
-            last_ping_ms: -1,
-            last_status: "Chưa test".into(),
+            id, name, kind, host, port, user, pass, last_ping_ms: -1, last_status: "Chưa test".into(),
         });
         self.persistence.save_proxies(&self.proxies);
         id
@@ -329,19 +340,14 @@ impl HostRuntime {
 
     pub fn delete_proxy(&mut self, id: u32) {
         self.proxies.retain(|p| p.id != id);
-        for a in &mut self.accounts {
-            if a.proxy_id == id { a.proxy_id = 0; }
-        }
+        for a in &mut self.accounts { if a.proxy_id == id { a.proxy_id = 0; } }
         self.persistence.save_proxies(&self.proxies);
         self.persistence.save_accounts(&self.accounts);
     }
 
     pub fn test_proxy(&mut self, id: u32) -> String {
-        let Some(p) = self.proxies.iter().find(|x| x.id == id).cloned() else {
-            return "Không tìm thấy Proxy".into();
-        };
-        let target = self.servers.first().cloned();
-        let (th, tp) = target.map(|s| (s.host, s.port)).unwrap_or(("27.0.12.108".into(), 14445));
+        let Some(p) = self.proxies.iter().find(|x| x.id == id).cloned() else { return "Không tìm thấy Proxy".into(); };
+        let (th, tp) = self.servers.first().map(|s| (s.host.clone(), s.port)).unwrap_or(("27.0.12.108".into(), 14445));
         match test_proxy_connection(&p, &th, tp) {
             Ok(ms) => {
                 if let Some(pe) = self.proxies.iter_mut().find(|x| x.id == id) {
@@ -360,72 +366,138 @@ impl HostRuntime {
         }
     }
 
-    // ======================= VIEWER INTERACTIVE INPUT =======================
+    // ======================= VIEWER INTERACTIVE ENGINE =======================
 
     pub fn bind_viewer(&mut self, account_id: Option<u32>) {
         self.viewed_account_id = account_id;
     }
 
+    /// Enter or switch any of the 161 real maps in Offline Terrain Explorer mode (real physics + real assets!).
+    pub fn enter_map_preview(&mut self, map_id: u16, tile_id_override: u8, bg_id_override: u8) {
+        let Some(aid) = self.viewed_account_id else { return };
+        let map = self.maps.get_or_default(map_id);
+        let tile_id = if tile_id_override >= 1 && tile_id_override <= 5 { tile_id_override } else { map.tile_id };
+        let bg_id = if bg_id_override <= 16 { bg_id_override } else {
+            match map_id { 22 => 3, 27 => 6, 38 => 9, 72 => 7, 91..=134 => 5, _ => 0 }
+        };
+        let spawn_x = (map.width as i32 * 24 / 3).clamp(96, (map.width as i32 * 24 - 96).max(96));
+        let spawn_y = map.find_street_spawn_y(spawn_x);
+        let map_name = self.gamedata.map_name(map_id).unwrap_or(&map.name).to_string();
+
+        if let Some(w) = self.worlds.get_mut(&aid) {
+            w.is_map_preview = true;
+            w.map_id = map_id;
+            w.tile_id = tile_id;
+            w.bg_id = bg_id;
+            w.map_name = map_name;
+            w.body.x = spawn_x;
+            w.body.y = spawn_y;
+            w.body.vx = 0;
+            w.body.vy = 0;
+            w.body.on_ground = true;
+            w.walk_target = None;
+            w.hold_dir = 0;
+            w.hp = w.max_hp.max(100);
+            w.mp = w.max_mp.max(100);
+        }
+    }
+
+    /// Smoothly steps physics for offline map preview (called by Viewer 20Hz timer when previewing offline).
+    pub fn step_viewer_preview_tick(&mut self) {
+        let Some(aid) = self.viewed_account_id else { return };
+        let is_prev = self.worlds.get(&aid).map(|w| w.is_map_preview && w.phase != SessionPhase::InGame).unwrap_or(false);
+        if !is_prev { return; }
+        let map_id = self.worlds.get(&aid).map(|w| w.map_id).unwrap_or(10);
+        let map = self.maps.get_or_default(map_id);
+        if let Some(w) = self.worlds.get_mut(&aid) {
+            w.decay_visuals();
+            let _ = w.step_local_physics(&map);
+        }
+    }
+
+    /// Continuous Analog / D-Pad input state from GameViewScreen.
+    pub fn viewer_set_input(&mut self, dir: i8, jump: bool) {
+        let Some(aid) = self.viewed_account_id else { return };
+        if let Some(w) = self.worlds.get_mut(&aid) {
+            w.hold_dir = dir.clamp(-1, 1);
+            if jump { w.hold_jump = true; }
+        }
+    }
+
+    /// Tap anywhere on world canvas: smoothly walks along real terrain to ground, Mob, NPC, Waypoint, or Item!
     pub fn viewer_tap_world(&mut self, wx: i32, wy: i32) {
         let Some(aid) = self.viewed_account_id else { return };
         let Some(w) = self.worlds.get_mut(&aid) else { return };
-        if w.phase != SessionPhase::InGame { return; }
+        if w.phase != SessionPhase::InGame && !w.is_map_preview { return; }
 
-        // 1. Check tapped Mob (within 36px) -> focus & attack!
-        if let Some(mob) = w.mobs.iter().find(|m| m.hp > 0 && (m.x - wx).abs() <= 36 && (m.y - 20 - wy).abs() <= 42) {
-            let mid = mob.id;
+        w.hold_dir = 0;
+        // 1. Tapped Mob -> lock target & walk into range to attack!
+        if let Some(mob) = w.mobs.iter().find(|m| m.hp > 0 && (m.x - wx).abs() <= 38 && (m.y - 20 - wy).abs() <= 44) {
+            let (mid, mx, my) = (mob.id, mob.x, mob.y);
             w.target_mob_id = Some(mid);
-            self.queue_action(aid, OutgoingAction::AttackMobs(vec![mid]));
+            if (mx - w.body.x).abs() <= 80 && (my - w.body.y).abs() <= 64 {
+                w.walk_target = None;
+                w.attack_anim_ticks = 6;
+                if !w.is_map_preview {
+                    self.queue_action(aid, OutgoingAction::AttackMobs(vec![mid]));
+                }
+            } else {
+                w.walk_target = Some((mx, my));
+                w.pending_interact = PendingInteract::AttackMob(mid);
+            }
             return;
         }
-        // 2. Check tapped NPC (within 32px) -> open NPC menu!
-        if let Some(npc) = w.npcs.iter().find(|n| (n.x - wx).abs() <= 32 && (n.y - 24 - wy).abs() <= 44) {
-            let tid = npc.template_id as i16;
-            self.queue_action(aid, OutgoingAction::OpenNpc(tid));
+        // 2. Tapped NPC -> walk to NPC and open dialog!
+        if let Some(npc) = w.npcs.iter().find(|n| (n.x - wx).abs() <= 34 && (n.y - 24 - wy).abs() <= 46) {
+            let (tid, nx, ny) = (npc.template_id as i16, npc.x, npc.y);
+            if (nx - w.body.x).abs() <= 54 && (ny - w.body.y).abs() <= 54 {
+                w.walk_target = None;
+                if !w.is_map_preview {
+                    self.queue_action(aid, OutgoingAction::OpenNpc(tid));
+                }
+            } else {
+                w.walk_target = Some((nx, ny));
+                w.pending_interact = PendingInteract::TalkNpc(tid);
+            }
             return;
         }
-        // 3. Check tapped ItemMap (within 28px) -> pick item!
-        if let Some(it) = w.items.iter().find(|i| (i.x - wx).abs() <= 28 && (i.y - wy).abs() <= 28) {
-            let iid = it.id;
-            self.queue_action(aid, OutgoingAction::PickItem(iid));
+        // 3. Tapped Dropped Item -> walk to item and pick up!
+        if let Some(it) = w.items.iter().find(|i| (i.x - wx).abs() <= 30 && (i.y - wy).abs() <= 30) {
+            let (iid, ix, iy) = (it.id, it.x, it.y);
+            if (ix - w.body.x).abs() <= 54 && (iy - w.body.y).abs() <= 54 {
+                w.walk_target = None;
+                if !w.is_map_preview {
+                    self.queue_action(aid, OutgoingAction::PickItem(iid));
+                }
+            } else {
+                w.walk_target = Some((ix, iy));
+                w.pending_interact = PendingInteract::PickItem(iid);
+            }
             return;
         }
-        // 4. Otherwise walk toward tapped world coordinate using real terrain!
+        // 4. Tapped Waypoint -> walk to portal & cross map!
+        if let Some(wp) = w.waypoints.iter().find(|p| wx >= (p.min_x as i32 - 20) && wx <= (p.max_x as i32 + 20) && wy >= (p.min_y as i32 - 30) && wy <= (p.max_y as i32 + 20)) {
+            let cx = (wp.min_x as i32 + wp.max_x as i32) / 2;
+            let cy = wp.max_y as i32;
+            w.walk_target = Some((cx, cy));
+            w.pending_interact = PendingInteract::EnterWaypoint;
+            return;
+        }
+        // 5. Walk smoothly along real Class_cs terrain to tapped point!
         let map = self.maps.get_or_default(w.map_id);
-        let nx = wx.clamp(24, (map.width as i32 * 24 - 24).max(24));
-        let ny = map.find_street_spawn_y(nx);
-        w.body.dir = if nx >= w.body.x { 1 } else { -1 };
-        w.body.x = nx;
-        w.body.y = ny;
-        self.queue_action(aid, OutgoingAction::MoveTo(nx as i16, ny as i16));
+        let max_x = (map.width as i32 * 24 - 24).max(24);
+        w.walk_target = Some((wx.clamp(24, max_x), wy));
+        w.pending_interact = PendingInteract::None;
     }
 
     pub fn viewer_control(&mut self, action: &str, arg: i32) {
         let Some(aid) = self.viewed_account_id else { return };
-        let map_id = self.worlds.get(&aid).map(|w| w.map_id).unwrap_or(10);
-        let map = self.maps.get_or_default(map_id);
-
         match action {
-            "left" | "right" | "jump" => {
-                let mut move_pt = None;
-                if let Some(w) = self.worlds.get_mut(&aid) {
-                    if w.phase == SessionPhase::InGame {
-                        match action {
-                            "left" => { for _ in 0..3 { w.body.step(&map, -1, false); } }
-                            "right" => { for _ in 0..3 { w.body.step(&map, 1, false); } }
-                            _ => { w.body.step(&map, w.body.dir, true); }
-                        }
-                        move_pt = Some((w.body.x as i16, w.body.y as i16));
-                    }
-                }
-                if let Some((x, y)) = move_pt {
-                    self.queue_action(aid, OutgoingAction::MoveTo(x, y));
-                }
-            }
             "skill" => {
                 let mut out_skill = None;
                 let mut target_mob = None;
                 if let Some(w) = self.worlds.get_mut(&aid) {
+                    w.attack_anim_ticks = 6;
                     if !w.skills.is_empty() {
                         let idx = (arg.max(0) as usize) % w.skills.len();
                         w.selected_skill_idx = idx;
@@ -433,14 +505,20 @@ impl HostRuntime {
                     } else {
                         w.selected_skill_idx = (arg.max(0) as usize) % 5;
                     }
-                    target_mob = w.target_mob_id.or_else(|| w.mobs.iter().find(|m| m.hp > 0).map(|m| m.id));
+                    if w.is_map_preview {
+                        let (px, py, dir) = (w.body.x, w.body.y, w.body.dir as i32);
+                        w.effects.push(crate::world::VisualFx {
+                            kind: (w.selected_skill_idx % 5) as u8,
+                            x: px + dir * 42,
+                            y: py - 24,
+                            life: 10,
+                        });
+                    } else {
+                        target_mob = w.target_mob_id.or_else(|| w.mobs.iter().find(|m| m.hp > 0).map(|m| m.id));
+                    }
                 }
-                if let Some(sid) = out_skill {
-                    self.queue_action(aid, OutgoingAction::SelectSkill(sid));
-                }
-                if let Some(mid) = target_mob {
-                    self.queue_action(aid, OutgoingAction::AttackMobs(vec![mid]));
-                }
+                if let Some(sid) = out_skill { self.queue_action(aid, OutgoingAction::SelectSkill(sid)); }
+                if let Some(mid) = target_mob { self.queue_action(aid, OutgoingAction::AttackMobs(vec![mid])); }
             }
             "focus" => {
                 if let Some(w) = self.worlds.get_mut(&aid) {
@@ -457,15 +535,14 @@ impl HostRuntime {
             "use_item" => self.queue_action(aid, OutgoingAction::UseBagItem(arg.clamp(0, 255) as u8)),
             "revive_town" => self.queue_action(aid, OutgoingAction::Revive(true)),
             "revive_here" => self.queue_action(aid, OutgoingAction::Revive(false)),
-            "close_dialog" => {
-                if let Some(w) = self.worlds.get_mut(&aid) {
-                    w.npc_dialog = None;
-                }
-            }
+            "close_dialog" => { if let Some(w) = self.worlds.get_mut(&aid) { w.npc_dialog = None; } }
             "npc_choice" => {
                 let nid = self.worlds.get(&aid).and_then(|w| w.npc_dialog.as_ref()).map(|d| d.npc_id).unwrap_or(0);
                 if let Some(w) = self.worlds.get_mut(&aid) { w.npc_dialog = None; }
                 self.queue_action(aid, OutgoingAction::NpcMenuChoice(nid, arg.clamp(0, 20) as u8, 0));
+            }
+            "exit_preview" => {
+                if let Some(w) = self.worlds.get_mut(&aid) { w.is_map_preview = false; }
             }
             "toggle_gdl" => self.gdl_mode = !self.gdl_mode,
             _ => {}
@@ -488,14 +565,12 @@ impl HostRuntime {
             None => o.push_str("\"viewed_id\":null,"),
         }
 
-        // Global config
         let gc = &self.global_config;
         o.push_str(&format!(
             "\"global_config\":{{\"hp_min\":{},\"mp_min\":{},\"map_id\":{},\"zone_id\":{},\"range\":{},\"skill_slot\":{},\"flags\":{}}},",
             gc.hp_min, gc.mp_min, gc.map_id, gc.zone_id, gc.attack_range, gc.skill_slot, gc.flags
         ));
 
-        // Accounts
         o.push_str("\"accounts\":[");
         for (i, a) in self.accounts.iter().enumerate() {
             if i > 0 { o.push(','); }
@@ -532,7 +607,6 @@ impl HostRuntime {
             ));
         }
 
-        // Servers
         o.push_str("],\"servers\":[");
         for (i, s) in self.servers.iter().enumerate() {
             if i > 0 { o.push(','); }
@@ -542,7 +616,6 @@ impl HostRuntime {
             ));
         }
 
-        // Proxies
         o.push_str("],\"proxies\":[");
         for (i, p) in self.proxies.iter().enumerate() {
             if i > 0 { o.push(','); }
@@ -553,50 +626,56 @@ impl HostRuntime {
             ));
         }
 
-        // Logs
         o.push_str("],\"logs\":[");
         let start = self.global_logs.len().saturating_sub(40);
         for (i, l) in self.global_logs.iter().skip(start).enumerate() {
             if i > 0 { o.push(','); }
-            o.push('"');
-            o.push_str(&json_escape(l));
-            o.push('"');
+            o.push('"'); o.push_str(&json_escape(l)); o.push('"');
         }
         o.push_str("]}");
         o
     }
 
-    /// Emits rich live SceneDto ONLY for the currently viewed account (0 overhead when viewer closed).
+    /// Emits rich live SceneDto with REAL GameData names, PartInfo rects, and smooth animation state!
     pub fn viewer_scene_json(&self) -> String {
-        let Some(aid) = self.viewed_account_id else {
-            return "null".into();
-        };
-        let Some(acc) = self.accounts.iter().find(|a| a.id == aid) else {
-            return "null".into();
-        };
-        let Some(w) = self.worlds.get(&aid) else {
-            return "null".into();
-        };
+        let Some(aid) = self.viewed_account_id else { return "null".into(); };
+        let Some(acc) = self.accounts.iter().find(|a| a.id == aid) else { return "null".into(); };
+        let Some(w) = self.worlds.get(&aid) else { return "null".into(); };
+        let db = &self.gamedata;
 
-        let mut o = String::with_capacity(8192);
+        let mut o = String::with_capacity(12288);
+        let cache_dir = self.persistence.root.join("cache").join("img");
         o.push('{');
         o.push_str(&format!(
-            "\"account_id\":{},\"user\":\"{}\",\"auto\":{},\"gdl\":{},\"phase\":\"{}\",\"status\":\"{}\",\"ping\":{},\"rx\":{},\"tx\":{},",
-            acc.id, json_escape(&acc.user), acc.auto_enabled, self.gdl_mode,
-            w.phase.as_str(), json_escape(&w.status_text), w.ping_ms, w.packets_rx, w.packets_tx
+            "\"account_id\":{},\"user\":\"{}\",\"auto\":{},\"gdl\":{},\"preview\":{},\"phase\":\"{}\",\"status\":\"{}\",\"ping\":{},\"rx\":{},\"tx\":{},\"img_cache\":\"{}\",",
+            acc.id, json_escape(&acc.user), acc.auto_enabled, self.gdl_mode, w.is_map_preview,
+            w.phase.as_str(), json_escape(&w.status_text), w.ping_ms, w.packets_rx, w.packets_tx,
+            json_escape(&cache_dir.to_string_lossy())
         ));
         o.push_str(&format!(
             "\"map_id\":{},\"map_name\":\"{}\",\"tile_id\":{},\"bg_id\":{},\"zone_id\":{},\"target_mob_id\":{},",
             w.map_id, json_escape(&w.map_name), w.tile_id, w.bg_id, w.zone_id,
             w.target_mob_id.map(|v| v as i32).unwrap_or(-1)
         ));
-        o.push_str(&format!(
-            "\"me\":{{\"char_id\":{},\"name\":\"{}\",\"lv\":{},\"hp\":{},\"max_hp\":{},\"mp\":{},\"max_mp\":{},\"yen\":{},\"xu\":{},\"luong\":{},\"x\":{},\"y\":{},\"dir\":{},\"head\":{},\"sel_skill\":{},\"kills\":{}}},",
-            w.char_id, json_escape(&w.char_name), w.level, w.hp, w.max_hp, w.mp, w.max_mp,
-            w.yen, w.xu, w.luong, w.body.x, w.body.y, w.body.dir, w.head, w.selected_skill_idx, w.kills
-        ));
 
-        // Character slots
+        // MyChar + exact Class_kd.ea (CharInfo) PartInfo frames!
+        let cf_idx = match w.anim_state {
+            1 => 2 + ((w.move_sync_div as usize / 2) % 5), // 5-frame Run cycle (ea[2..6])
+            2 => 7, // Jump (ea[7])
+            3 => 8, // Fall (ea[12])
+            4 => 9, // Attack (ea[13])
+            _ => (w.move_sync_div as usize / 12) % 2, // Stand breath (ea[0..1])
+        };
+        o.push_str(&format!(
+            "\"me\":{{\"char_id\":{},\"name\":\"{}\",\"lv\":{},\"hp\":{},\"max_hp\":{},\"mp\":{},\"max_mp\":{},\"yen\":{},\"xu\":{},\"luong\":{},\"x\":{},\"y\":{},\"dir\":{},\"head\":{},\"anim\":{},\"on_ground\":{},\"sel_skill\":{},\"kills\":{},\"parts\":",
+            w.char_id, json_escape(&w.char_name), w.level, w.hp, w.max_hp, w.mp, w.max_mp,
+            w.yen, w.xu, w.luong, w.body.x, w.body.y, w.body.dir, w.head, w.anim_state,
+            w.body.on_ground, w.selected_skill_idx, w.kills
+        ));
+        push_part_set_json(&mut o, db, w.head, w.body_part, w.leg_part, w.weapon_part, cf_idx);
+        o.push_str("},");
+
+        // Char slots
         o.push_str("\"char_slots\":[");
         for (i, c) in w.char_slots.iter().enumerate() {
             if i > 0 { o.push(','); }
@@ -613,41 +692,55 @@ impl HostRuntime {
             o.push_str(&format!("{{\"min_x\":{},\"min_y\":{},\"max_x\":{},\"max_y\":{}}}", wp.min_x, wp.min_y, wp.max_x, wp.max_y));
         }
 
-        // Mobs
+        // Mobs with REAL Vietnamese names from vMap!
         o.push_str("],\"mobs\":[");
         for (i, m) in w.mobs.iter().enumerate() {
             if i > 0 { o.push(','); }
+            let mname = db.mob_name(m.template_id);
             o.push_str(&format!(
-                "{{\"id\":{},\"tid\":{},\"hp\":{},\"max_hp\":{},\"lv\":{},\"x\":{},\"y\":{},\"status\":{},\"is_boss\":{}}}",
-                m.id, m.template_id, m.hp, m.max_hp, m.level, m.x, m.y, m.status, m.is_boss
+                "{{\"id\":{},\"tid\":{},\"name\":\"{}\",\"hp\":{},\"max_hp\":{},\"lv\":{},\"x\":{},\"y\":{},\"status\":{},\"is_boss\":{}}}",
+                m.id, m.template_id, json_escape(&mname), m.hp, m.max_hp, m.level, m.x, m.y, m.status, m.is_boss
             ));
         }
 
-        // NPCs
+        // NPCs with REAL Vietnamese names & real PartInfo from vMap!
         o.push_str("],\"npcs\":[");
         for (i, n) in w.npcs.iter().enumerate() {
             if i > 0 { o.push(','); }
-            o.push_str(&format!("{{\"id\":{},\"tid\":{},\"x\":{},\"y\":{}}}", n.id, n.template_id, n.x, n.y));
+            let nname = db.npc_name(n.template_id);
+            o.push_str(&format!("{{\"id\":{},\"tid\":{},\"name\":\"{}\",\"x\":{},\"y\":{},\"parts\":", n.id, n.template_id, json_escape(&nname), n.x, n.y));
+            if let Some((h, b, l)) = db.npc_parts(n.template_id) {
+                push_part_set_json(&mut o, db, h, b, l, -1, 0);
+            } else {
+                o.push_str("null");
+            }
+            o.push('}');
         }
 
-        // Items
+        // Dropped Items with REAL Vietnamese names & icon rects from vItem!
         o.push_str("],\"items\":[");
         for (i, it) in w.items.iter().enumerate() {
             if i > 0 { o.push(','); }
-            o.push_str(&format!("{{\"id\":{},\"tid\":{},\"x\":{},\"y\":{}}}", it.id, it.template_id, it.x, it.y));
+            let iname = db.item_name(it.template_id);
+            let icon_id = db.item_info(it.template_id).map(|t| t.icon_id).unwrap_or(-1);
+            o.push_str(&format!("{{\"id\":{},\"tid\":{},\"name\":\"{}\",\"x\":{},\"y\":{},\"icon\":", it.id, it.template_id, json_escape(&iname), it.x, it.y));
+            push_small_rect_json(&mut o, db.resolve_small_img(icon_id), icon_id, 0, 0);
+            o.push('}');
         }
 
-        // Other Players
+        // Other Players with real PartInfo
         o.push_str("],\"players\":[");
         for (i, p) in w.other_players.iter().enumerate() {
             if i > 0 { o.push(','); }
             o.push_str(&format!(
-                "{{\"id\":{},\"name\":\"{}\",\"lv\":{},\"x\":{},\"y\":{},\"dir\":{},\"head\":{}}}",
+                "{{\"id\":{},\"name\":\"{}\",\"lv\":{},\"x\":{},\"y\":{},\"dir\":{},\"head\":{},\"parts\":",
                 p.char_id, json_escape(&p.name), p.level, p.x, p.y, p.dir, p.head
             ));
+            push_part_set_json(&mut o, db, p.head, p.body, p.leg, p.weapon, 0);
+            o.push('}');
         }
 
-        // Effects & FloatTexts
+        // Effects & Floats
         o.push_str("],\"effects\":[");
         for (i, fx) in w.effects.iter().enumerate() {
             if i > 0 { o.push(','); }
@@ -659,17 +752,30 @@ impl HostRuntime {
             o.push_str(&format!("{{\"x\":{},\"y\":{},\"text\":\"{}\",\"heal\":{},\"life\":{}}}", ft.x, ft.y, json_escape(&ft.text), ft.is_heal, ft.life));
         }
 
-        // Skills, Bag, Zones, Chat, Logs
+        // Real Skills with names & icon rects from vSkill!
         o.push_str("],\"skills\":[");
-        for (i, s) in w.skills.iter().enumerate() {
+        for (i, &sid) in w.skills.iter().enumerate() {
             if i > 0 { o.push(','); }
-            o.push_str(&s.to_string());
+            let info = db.skill_info(sid);
+            let sname = info.map(|s| s.name.as_str()).unwrap_or("Chiêu");
+            let icon_id = info.map(|s| s.icon_id).unwrap_or(-1);
+            o.push_str(&format!("{{\"id\":{},\"name\":\"{}\",\"icon\":", sid, json_escape(sname)));
+            push_small_rect_json(&mut o, db.resolve_small_img(icon_id), icon_id, 0, 0);
+            o.push('}');
         }
+
+        // Real Bag items with Vietnamese names & icon rects from vItem!
         o.push_str("],\"bag\":[");
         for (i, b) in w.bag.iter().enumerate() {
             if i > 0 { o.push(','); }
-            o.push_str(&format!("{{\"idx\":{},\"tid\":{},\"qty\":{},\"lock\":{}}}", b.index, b.template_id, b.quantity, b.is_lock));
+            let iname = db.item_name(b.template_id);
+            let icon_id = db.item_info(b.template_id).map(|t| t.icon_id).unwrap_or(-1);
+            o.push_str(&format!("{{\"idx\":{},\"tid\":{},\"name\":\"{}\",\"qty\":{},\"lock\":{},\"icon\":", b.index, b.template_id, json_escape(&iname), b.quantity, b.is_lock));
+            push_small_rect_json(&mut o, db.resolve_small_img(icon_id), icon_id, 0, 0);
+            o.push('}');
         }
+
+        // Zones, Chat, Logs, NPC Dialog
         o.push_str("],\"zones\":[");
         for (i, z) in w.zones.iter().enumerate() {
             if i > 0 { o.push(','); }

@@ -236,7 +236,7 @@ struct SettingsScreen: View {
                     HStack {
                         Text("Phiên bản")
                         Spacer()
-                        Text("NSOVTIDOL QLTK v1.0.0").foregroundColor(.secondary)
+                        Text("NSOVTIDOL QLTK v1.1.0 (334 Assets)").foregroundColor(.secondary)
                     }
                     HStack {
                         Text("Bản đồ đã đóng gói")

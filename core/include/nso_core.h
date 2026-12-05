@@ -85,6 +85,9 @@ char *nso_proxy_test(uint32_t id);
 
 void nso_viewer_bind(uint32_t account_id);
 void nso_viewer_tap_world(int32_t wx, int32_t wy);
+void nso_viewer_set_input(int8_t dir, bool jump);
+void nso_viewer_preview_map(uint16_t map_id, uint8_t tile_id, uint8_t bg_id);
+void nso_viewer_preview_tick(void);
 void nso_viewer_control(const char *action, int32_t arg);
 void nso_viewer_select_char(const char *char_name);
 void nso_viewer_send_chat(const char *text);

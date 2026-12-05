@@ -1,5 +1,6 @@
 pub mod bot;
 pub mod ffi;
+pub mod gamedata;
 pub mod host;
 pub mod net;
 pub mod protocol;

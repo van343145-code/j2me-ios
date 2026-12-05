@@ -1,6 +1,5 @@
-//! Live multi-threaded NSO TCP session worker.
-//! Handles real XOR -27 handshake, SOCKS5/HTTP proxy tunneling, real protocol dispatch,
-//! real character selection, real MAP_INFO & world sync, headless BotRunner, and Auto Reconnect.
+//! Live multi-threaded NSO TCP session worker with 20Hz smooth physics,
+//! real vData/vMap/vSkill/vItem parsing, dynamic SmallImage fetching, and Auto Reconnect.
 
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -13,22 +12,15 @@ use crate::protocol::*;
 use crate::shared::{FLAG_RECONNECT, ProtocolVersion};
 use crate::world::{FloatText, NpcDialogState, OtherPlayer, OutgoingAction, SessionPhase, VisualFx, ZoneEntry};
 
-/// Spawn a live background TCP session thread for `account_id`.
-/// Each session is completely isolated (zero global statics) and obeys stop/reconnect cleanly.
 pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_id: u64) {
     thread::spawn(move || {
         let mut reconnect_attempt: u32 = 0;
 
         loop {
-            // Pull latest account + server + proxy snapshot
             let setup = {
                 let Ok(mut h) = host.lock() else { return };
-                if h.session_gen(account_id) != gen_id {
-                    return;
-                }
-                let Some(acc) = h.accounts.iter().find(|a| a.id == account_id).cloned() else {
-                    return;
-                };
+                if h.session_gen(account_id) != gen_id { return; }
+                let Some(acc) = h.accounts.iter().find(|a| a.id == account_id).cloned() else { return };
                 let Some(srv) = h.servers.iter().find(|s| s.id == acc.server_id).cloned() else {
                     h.set_world_error(account_id, "Không tìm thấy Server đã chọn".into());
                     return;
@@ -40,6 +32,7 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                 };
                 let data_root = h.persistence.root.clone();
                 if let Some(w) = h.worlds.get_mut(&account_id) {
+                    w.is_map_preview = false;
                     w.phase = SessionPhase::Connecting;
                     w.status_text = match &proxy {
                         Some(p) => format!("Kết nối {}:{} qua {} {}:{}...", srv.host, srv.port, p.kind.as_str(), p.host, p.port),
@@ -64,7 +57,7 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                             w.phase = SessionPhase::Auth;
                             w.ping_ms = ping;
                             w.status_text = format!("Đã mã hóa XOR ({}ms) · Đang đăng nhập...", ping);
-                            w.push_log(format!("[XOR] Handshake -27 OK ({}ms) · Gửi ClientInfo + Login v{}", ping, acc.version.short_code()));
+                            w.push_log(format!("[XOR] Handshake -27 OK ({}ms) · Login v{}", ping, acc.version.short_code()));
                         }
                     }
                     c
@@ -98,43 +91,52 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                 }
             };
 
-            // Step 1: Send CLIENT_INFO (-29 / -125) and LOGIN (-29 / -127)
             let token = format!("nsovt_ios_{}_{}", acc.id, gen_id);
             let _ = client.send(&build_client_info(acc.version));
             let _ = client.send(&build_login(&acc.user, &acc.pass, acc.version, &token, srv.server_type));
 
             let mut bot = BotState::default();
+            let mut last_phys_tick = Instant::now();
             let mut last_bot_tick = Instant::now();
             let mut disconnect_requested = false;
             let mut conn_lost_msg: Option<String> = None;
 
             loop {
-                // Check if session was stopped / superseded
                 let pending_actions: Vec<OutgoingAction> = {
                     let Ok(mut h) = host.lock() else { return };
-                    if h.session_gen(account_id) != gen_id {
-                        return;
-                    }
+                    if h.session_gen(account_id) != gen_id { return; }
                     let mut out = h.drain_actions(account_id);
 
-                    // Run 10Hz real BotRunner + visual decay
+                    let (auto_on, cfg, map_id) = h.accounts.iter().find(|a| a.id == account_id)
+                        .map(|a| (a.auto_enabled, a.config.clone(), h.worlds.get(&account_id).map(|w| w.map_id).unwrap_or(10)))
+                        .unwrap_or((false, Default::default(), 10));
+                    let map = h.maps.get_or_default(map_id);
+
+                    // 20Hz smooth local terrain movement & interactive controls
+                    if last_phys_tick.elapsed() >= Duration::from_millis(50) {
+                        last_phys_tick = Instant::now();
+                        if let Some(w) = h.worlds.get_mut(&account_id) {
+                            let phys_acts = w.step_local_physics(&map);
+                            out.extend(phys_acts);
+                        }
+                    }
+
+                    // 10Hz real BotRunner + visual decay
                     if last_bot_tick.elapsed() >= Duration::from_millis(100) {
                         last_bot_tick = Instant::now();
-                        let (auto_on, cfg, map_id) = h.accounts.iter().find(|a| a.id == account_id)
-                            .map(|a| (a.auto_enabled, a.config.clone(), h.worlds.get(&account_id).map(|w| w.map_id).unwrap_or(10)))
-                            .unwrap_or((false, Default::default(), 10));
-                        let map = h.maps.get_or_default(map_id);
-                        if let Some(w) = h.worlds.get_mut(&account_id) {
+                        // Split borrow cleanly: read gamedata while mutating world
+                        let host_ref = &mut *h;
+                        let db = &host_ref.gamedata;
+                        if let Some(w) = host_ref.worlds.get_mut(&account_id) {
                             w.decay_visuals();
                             if auto_on && w.phase == SessionPhase::InGame {
-                                bot.step(w, &cfg, &map, &mut out);
+                                bot.step(w, &cfg, &map, db, &mut out);
                             }
                         }
                     }
                     out
                 };
 
-                // Dispatch all queued real outgoing packets
                 for act in pending_actions {
                     match act {
                         OutgoingAction::Disconnect => {
@@ -163,6 +165,7 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                                 if let Ok(mut h) = host.lock() {
                                     if let Some(w) = h.worlds.get_mut(&account_id) {
                                         w.packets_tx += 1;
+                                        w.attack_anim_ticks = 6;
                                         if let Some(m) = w.mobs.iter().find(|x| x.id == mobs[0]) {
                                             let (mx, my) = (m.x, m.y);
                                             let kind = (w.selected_skill_idx % 5) as u8;
@@ -172,9 +175,7 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                                 }
                             }
                         }
-                        OutgoingAction::SelectSkill(sid) => {
-                            let _ = client.send(&build_select_skill(sid));
-                        }
+                        OutgoingAction::SelectSkill(sid) => { let _ = client.send(&build_select_skill(sid)); }
                         OutgoingAction::UseSkillSelf(sid) => {
                             let _ = client.send(&build_use_skill_self(sid));
                             if let Ok(mut h) = host.lock() {
@@ -185,33 +186,16 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                                 }
                             }
                         }
-                        OutgoingAction::PickItem(iid) => {
-                            let _ = client.send(&build_pick_item(iid));
-                        }
-                        OutgoingAction::UseBagItem(idx) => {
-                            let _ = client.send(&build_use_item(idx));
-                        }
-                        OutgoingAction::ChangeZone(z) => {
-                            let _ = client.send(&build_change_zone(z, -1));
-                        }
-                        OutgoingAction::RequestZones => {
-                            let _ = client.send(&build_request_zones());
-                        }
-                        OutgoingAction::EnterWaypoint => {
-                            let _ = client.send(&build_enter_waypoint());
-                        }
-                        OutgoingAction::OpenNpc(nid) => {
-                            let _ = client.send(&build_open_npc(nid));
-                        }
-                        OutgoingAction::NpcMenuChoice(nid, m, s) => {
-                            let _ = client.send(&build_npc_menu_choice(nid, m, s));
-                        }
+                        OutgoingAction::PickItem(iid) => { let _ = client.send(&build_pick_item(iid)); }
+                        OutgoingAction::UseBagItem(idx) => { let _ = client.send(&build_use_item(idx)); }
+                        OutgoingAction::ChangeZone(z) => { let _ = client.send(&build_change_zone(z, -1)); }
+                        OutgoingAction::RequestZones => { let _ = client.send(&build_request_zones()); }
+                        OutgoingAction::EnterWaypoint => { let _ = client.send(&build_enter_waypoint()); }
+                        OutgoingAction::OpenNpc(nid) => { let _ = client.send(&build_open_npc(nid)); }
+                        OutgoingAction::NpcMenuChoice(nid, m, s) => { let _ = client.send(&build_npc_menu_choice(nid, m, s)); }
                         OutgoingAction::Revive(to_town) => {
-                            if to_town {
-                                let _ = client.send(&build_revive_town());
-                            } else {
-                                let _ = client.send(&build_revive_here());
-                            }
+                            if to_town { let _ = client.send(&build_revive_town()); }
+                            else { let _ = client.send(&build_revive_here()); }
                         }
                         OutgoingAction::ChatMap(txt) => {
                             let _ = client.send(&build_chat_map(&txt));
@@ -222,12 +206,8 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                                 }
                             }
                         }
-                        OutgoingAction::PartyInvite(name) => {
-                            let _ = client.send(&build_party_invite(&name));
-                        }
-                        OutgoingAction::PartyAccept(cid) => {
-                            let _ = client.send(&build_party_accept(cid));
-                        }
+                        OutgoingAction::PartyInvite(name) => { let _ = client.send(&build_party_invite(&name)); }
+                        OutgoingAction::PartyAccept(cid) => { let _ = client.send(&build_party_accept(cid)); }
                     }
                 }
                 if disconnect_requested {
@@ -239,20 +219,13 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                     return;
                 }
 
-                // Read incoming packets from real NSO server (drain up to 12 frames per cycle)
                 let mut read_any = false;
-                for _ in 0..12 {
+                for _ in 0..16 {
                     match client.try_recv() {
                         Ok(Some(msg)) => {
                             read_any = true;
                             let followups = handle_incoming_packet(
-                                &host,
-                                account_id,
-                                acc.version,
-                                &acc.char_name,
-                                &data_root,
-                                msg.cmd,
-                                &msg.payload,
+                                &host, account_id, acc.version, &acc.char_name, &data_root, msg.cmd, &msg.payload,
                             );
                             for fmsg in followups {
                                 let _ = client.send(&fmsg);
@@ -286,20 +259,19 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                                 return;
                             }
                         }
-                        break; // reconnect outer loop
+                        break;
                     }
                     return;
                 }
 
                 if !read_any {
-                    thread::sleep(Duration::from_millis(20));
+                    thread::sleep(Duration::from_millis(16));
                 }
             }
         }
     });
 }
 
-/// Real NSO Controller packet handler (derived from Class_at.java).
 fn handle_incoming_packet(
     host: &Arc<Mutex<HostRuntime>>,
     account_id: u32,
@@ -313,6 +285,46 @@ fn handle_incoming_packet(
     let Ok(mut h) = host.lock() else { return replies };
     let mut global_note: Option<String> = None;
 
+    // Parse shared GameData packets (-28 / -122, -121, -120, -119) into HostRuntime.gamedata!
+    if cmd == CMD_NOT_MAP {
+        let sub = payload.first().copied().unwrap_or(0) as i8;
+        match sub {
+            SUB_UPDATE_DATA => {
+                h.gamedata.parse_vdata_packet(payload);
+                let _ = std::fs::write(data_root.join("cache").join("data").join("sub_-122.bin"), payload);
+                let msg = format!("[DATA] Đã nạp {} SmallImage + {} Part thật từ Server!", h.gamedata.small_imgs.len(), h.gamedata.parts.len());
+                if let Some(w) = h.worlds.get_mut(&account_id) { w.push_log(msg.clone()); }
+                h.push_global_log(msg);
+                return replies;
+            }
+            SUB_UPDATE_MAP => {
+                h.gamedata.parse_vmap_packet(payload, version == ProtocolVersion::V251);
+                let _ = std::fs::write(data_root.join("cache").join("data").join("sub_-121.bin"), payload);
+                let msg = format!("[DATA] Đã nạp {} Map + {} NPC + {} Quái thật!", h.gamedata.map_names.len(), h.gamedata.npc_templates.len(), h.gamedata.mob_templates.len());
+                if let Some(w) = h.worlds.get_mut(&account_id) { w.push_log(msg.clone()); }
+                h.push_global_log(msg);
+                return replies;
+            }
+            SUB_UPDATE_SKILL => {
+                h.gamedata.parse_vskill_packet(payload);
+                let _ = std::fs::write(data_root.join("cache").join("data").join("sub_-120.bin"), payload);
+                let msg = format!("[DATA] Đã nạp {} Skill thật từ Server!", h.gamedata.skills_by_id.len());
+                if let Some(w) = h.worlds.get_mut(&account_id) { w.push_log(msg.clone()); }
+                h.push_global_log(msg);
+                return replies;
+            }
+            SUB_UPDATE_ITEM => {
+                h.gamedata.parse_vitem_packet(payload);
+                let _ = std::fs::write(data_root.join("cache").join("data").join("sub_-119.bin"), payload);
+                let msg = format!("[DATA] Đã nạp {} Vật phẩm thật từ Server!", h.gamedata.item_templates.len());
+                if let Some(w) = h.worlds.get_mut(&account_id) { w.push_log(msg.clone()); }
+                h.push_global_log(msg);
+                return replies;
+            }
+            _ => {}
+        }
+    }
+
     if let Some(w) = h.worlds.get_mut(&account_id) {
         w.packets_rx += 1;
         match cmd {
@@ -324,8 +336,7 @@ fn handle_incoming_packet(
                         let v_map = payload.get(2).copied().unwrap_or(0);
                         let v_skill = payload.get(3).copied().unwrap_or(0);
                         let v_item = payload.get(4).copied().unwrap_or(0);
-                        w.push_log(format!("[DATA] Server versions: data={} map={} skill={} item={}", v_data, v_map, v_skill, v_item));
-                        // Request core metadata tables once if not cached yet
+                        w.push_log(format!("[DATA] Versions: data={} map={} skill={} item={}", v_data, v_map, v_skill, v_item));
                         let marker = data_root.join("cache").join("data").join(format!("v_{}_{}_{}_{}.ok", v_data, v_map, v_skill, v_item));
                         if !marker.exists() {
                             replies.push(build_request_data(SUB_UPDATE_DATA));
@@ -341,11 +352,7 @@ fn handle_incoming_packet(
                             w.phase = SessionPhase::CharSelect;
                             if chars.is_empty() {
                                 w.status_text = "Tài khoản chưa tạo nhân vật".into();
-                                w.push_log("[CHAR] Tài khoản chưa có nhân vật nào".into());
                             } else {
-                                let names: Vec<String> = chars.iter().map(|c| format!("{}[Lv{}]", c.name, c.level)).collect();
-                                w.push_log(format!("[CHAR] Danh sách NV: {}", names.join(", ")));
-                                // Auto-enter preferred character or first character immediately
                                 let target = if !preferred_char.is_empty() {
                                     chars.iter().find(|c| c.name.eq_ignore_ascii_case(preferred_char)).unwrap_or(&chars[0])
                                 } else {
@@ -353,6 +360,10 @@ fn handle_incoming_packet(
                                 };
                                 w.char_name = target.name.clone();
                                 w.level = target.level as u16;
+                                w.head = target.head;
+                                w.body_part = target.body;
+                                w.leg_part = target.leg;
+                                w.weapon_part = target.weapon;
                                 w.status_text = format!("Đang vào NV {} (Lv.{})...", target.name, target.level);
                                 replies.push(build_select_char(&target.name));
                                 global_note = Some(format!("[#{}] Chọn NV {} (Lv.{})", account_id, target.name, target.level));
@@ -363,9 +374,6 @@ fn handle_incoming_packet(
                         if let Some((img_id, bytes)) = parse_small_image(payload) {
                             let _ = std::fs::write(data_root.join("cache").join("img").join(format!("{}.png", img_id)), &bytes);
                         }
-                    }
-                    SUB_UPDATE_DATA | SUB_UPDATE_MAP | SUB_UPDATE_SKILL | SUB_UPDATE_ITEM => {
-                        let _ = std::fs::write(data_root.join("cache").join("data").join(format!("sub_{}.bin", sub)), payload);
                     }
                     _ => {}
                 }
@@ -404,6 +412,7 @@ fn handle_incoming_packet(
             CMD_MAP_INFO => {
                 if let Some(info) = parse_map_info(payload, version == ProtocolVersion::V251) {
                     w.phase = SessionPhase::InGame;
+                    w.is_map_preview = false;
                     w.map_id = info.map_id;
                     w.tile_id = info.tile_id.clamp(1, 5);
                     w.bg_id = info.bg_id;
@@ -413,6 +422,9 @@ fn handle_incoming_packet(
                     w.body.y = info.player_y;
                     w.body.vx = 0;
                     w.body.vy = 0;
+                    w.last_sent_x = info.player_x;
+                    w.last_sent_y = info.player_y;
+                    w.walk_target = None;
                     w.waypoints = info.waypoints;
                     w.mobs = info.mobs;
                     w.npcs = info.npcs;
@@ -421,8 +433,8 @@ fn handle_incoming_packet(
                     w.target_mob_id = w.mobs.first().map(|m| m.id);
                     w.status_text = format!("Online · {} K{}", w.map_name, w.zone_id);
                     let log_msg = format!(
-                        "[MAP] Vào {} (ID {}) K{} · ({},{}) · {} quái · {} NPC · {} đồ",
-                        w.map_name, w.map_id, w.zone_id, info.player_x, info.player_y,
+                        "[MAP] {} (ID {}) K{} · tile={} bg={} · {} quái · {} NPC · {} đồ",
+                        w.map_name, w.map_id, w.zone_id, w.tile_id, w.bg_id,
                         w.mobs.len(), w.npcs.len(), w.items.len()
                     );
                     w.push_log(log_msg.clone());
@@ -459,15 +471,17 @@ fn handle_incoming_packet(
                     let hp = r.read_i32().unwrap_or(100);
                     let max_hp = r.read_i32().unwrap_or(100).max(1);
                     let level = r.read_u8().unwrap_or(1) as u16;
-                    let _wp = r.read_i16();
-                    let _bd = r.read_i16();
-                    let _lg = r.read_i16();
+                    let weapon = r.read_i16().unwrap_or(-1);
+                    let body = r.read_i16().unwrap_or(-1);
+                    let leg = r.read_i16().unwrap_or(-1);
                     let _ct = r.read_i8();
                     let x = r.read_i16().unwrap_or(w.body.x as i16) as i32;
                     let y = r.read_i16().unwrap_or(w.body.y as i16) as i32;
                     if cid != w.char_id {
                         w.other_players.retain(|p| p.char_id != cid);
-                        w.other_players.push(OtherPlayer { char_id: cid, name, level, hp, max_hp, x, y, dir: 1, head });
+                        w.other_players.push(OtherPlayer {
+                            char_id: cid, name, level, hp, max_hp, x, y, dir: 1, head, body, leg, weapon,
+                        });
                     }
                 }
             }
@@ -480,13 +494,7 @@ fn handle_incoming_packet(
                         m.hp = hp_now.max(0);
                         let (mx, my) = (m.x, m.y);
                         if dealt > 0 {
-                            w.float_texts.push(FloatText {
-                                x: mx,
-                                y: my - 40,
-                                text: format!("-{}", dealt),
-                                is_heal: false,
-                                life: 14,
-                            });
+                            w.float_texts.push(FloatText { x: mx, y: my - 40, text: format!("-{}", dealt), is_heal: false, life: 14 });
                         }
                     }
                 }
@@ -527,15 +535,14 @@ fn handle_incoming_packet(
             }
             CMD_MP_UPDATE => {
                 let mut r = NsoReader::new(payload);
-                if let Some(mp) = r.read_i32() {
-                    w.mp = mp.max(0);
-                }
+                if let Some(mp) = r.read_i32() { w.mp = mp.max(0); }
             }
             CMD_PLAYER_DIE => {
                 let mut r = NsoReader::new(payload);
                 if let Some(cid) = r.read_i32() {
                     if cid == w.char_id {
                         w.hp = 0;
+                        w.anim_state = 5;
                         w.push_log("[DEAD] Nhân vật đã tử nạn!".into());
                     }
                 }

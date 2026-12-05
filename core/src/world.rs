@@ -1,9 +1,10 @@
-//! Real live world state for each NSO account session (100% driven by real server packets).
+//! Real live world state + smooth 20Hz interactive terrain physics & controller
+//! for each NSO account session (100% driven by real server packets + real Class_cs maps).
 
 use std::collections::VecDeque;
 
 use crate::protocol::{ParsedBagItem, ParsedCharSlot, ParsedItemMap, ParsedMob, ParsedNpc, ParsedWaypoint};
-use crate::terrain::PhysicsBody;
+use crate::terrain::{PhysicsBody, TileMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPhase {
@@ -28,6 +29,15 @@ impl SessionPhase {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingInteract {
+    None,
+    AttackMob(u8),
+    TalkNpc(i16),
+    PickItem(i16),
+    EnterWaypoint,
+}
+
 #[derive(Debug, Clone)]
 pub struct OtherPlayer {
     pub char_id: i32,
@@ -39,6 +49,9 @@ pub struct OtherPlayer {
     pub y: i32,
     pub dir: i8,
     pub head: i16,
+    pub body: i16,
+    pub leg: i16,
+    pub weapon: i16,
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +90,7 @@ pub struct ZoneEntry {
 pub struct LiveWorld {
     pub phase: SessionPhase,
     pub status_text: String,
+    pub is_map_preview: bool,
     pub packets_rx: u64,
     pub packets_tx: u64,
     pub ping_ms: i32,
@@ -89,6 +103,9 @@ pub struct LiveWorld {
     pub char_name: String,
     pub gender: i8,
     pub head: i16,
+    pub body_part: i16,
+    pub leg_part: i16,
+    pub weapon_part: i16,
     pub speed: i16,
     pub level: u16,
     pub clan: String,
@@ -105,6 +122,17 @@ pub struct LiveWorld {
     pub bag: Vec<ParsedBagItem>,
     pub kills: u32,
     pub body: PhysicsBody,
+
+    // Smooth Game Control & Animation State (20Hz real terrain controller!)
+    pub hold_dir: i8,
+    pub hold_jump: bool,
+    pub walk_target: Option<(i32, i32)>,
+    pub pending_interact: PendingInteract,
+    pub anim_state: u8, // 0=Stand, 1=Run, 2=Jump, 3=Fall, 4=Attack, 5=Dead
+    pub attack_anim_ticks: u8,
+    pub last_sent_x: i32,
+    pub last_sent_y: i32,
+    pub move_sync_div: u8,
 
     // Real Map state
     pub map_id: u16,
@@ -133,6 +161,7 @@ impl Default for LiveWorld {
         Self {
             phase: SessionPhase::Offline,
             status_text: "Chưa kết nối".into(),
+            is_map_preview: false,
             packets_rx: 0,
             packets_tx: 0,
             ping_ms: -1,
@@ -141,12 +170,15 @@ impl Default for LiveWorld {
             char_name: String::new(),
             gender: 1,
             head: 0,
-            speed: 4,
+            body_part: -1,
+            leg_part: -1,
+            weapon_part: -1,
+            speed: 5,
             level: 1,
             clan: String::new(),
-            hp: 0,
+            hp: 100,
             max_hp: 100,
-            mp: 0,
+            mp: 100,
             max_mp: 100,
             exp: 0,
             yen: 0,
@@ -157,6 +189,15 @@ impl Default for LiveWorld {
             bag: Vec::new(),
             kills: 0,
             body: PhysicsBody::new(120, 216),
+            hold_dir: 0,
+            hold_jump: false,
+            walk_target: None,
+            pending_interact: PendingInteract::None,
+            anim_state: 0,
+            attack_anim_ticks: 0,
+            last_sent_x: -1,
+            last_sent_y: -1,
+            move_sync_div: 0,
             map_id: 10,
             map_name: "—".into(),
             tile_id: 1,
@@ -204,6 +245,9 @@ impl LiveWorld {
     }
 
     pub fn decay_visuals(&mut self) {
+        if self.attack_anim_ticks > 0 {
+            self.attack_anim_ticks -= 1;
+        }
         self.effects.retain_mut(|e| {
             if e.life > 0 { e.life -= 1; }
             e.life > 0
@@ -215,9 +259,105 @@ impl LiveWorld {
         });
     }
 
+    /// Real 20Hz interactive Ninja physics + path-following controller (Class_cs terrain collision).
+    /// Handles continuous Analog stick movement, Tap-to-Walk/Jump, Ledge step-up, and arrival interaction.
+    pub fn step_local_physics(&mut self, map: &TileMap) -> Vec<OutgoingAction> {
+        let mut actions = Vec::new();
+        if self.phase != SessionPhase::InGame && !self.is_map_preview {
+            return actions;
+        }
+        if self.hp <= 0 && !self.is_map_preview {
+            self.anim_state = 5; // Dead
+            return actions;
+        }
+
+        let mut move_dir: i8 = 0;
+        let mut want_jump = false;
+
+        if self.hold_dir != 0 || self.hold_jump {
+            // Direct manual Analog / D-Pad control cancels tap-to-walk target
+            self.walk_target = None;
+            self.pending_interact = PendingInteract::None;
+            move_dir = self.hold_dir;
+            want_jump = self.hold_jump;
+            self.hold_jump = false;
+        } else if let Some((tx, ty)) = self.walk_target {
+            let dx = tx - self.body.x;
+            let dy = ty - self.body.y;
+            let stop_dist = match self.pending_interact {
+                PendingInteract::AttackMob(_) => 64,
+                PendingInteract::TalkNpc(_) => 44,
+                PendingInteract::PickItem(_) => 34,
+                PendingInteract::EnterWaypoint => 18,
+                PendingInteract::None => 10,
+            };
+            if dx.abs() <= stop_dist && dy.abs() <= 56 {
+                // Arrived! Trigger pending interaction cleanly
+                self.walk_target = None;
+                let act = self.pending_interact;
+                self.pending_interact = PendingInteract::None;
+                if !self.is_map_preview {
+                    match act {
+                        PendingInteract::AttackMob(mid) => {
+                            self.attack_anim_ticks = 6;
+                            actions.push(OutgoingAction::AttackMobs(vec![mid]));
+                        }
+                        PendingInteract::TalkNpc(tid) => actions.push(OutgoingAction::OpenNpc(tid)),
+                        PendingInteract::PickItem(iid) => actions.push(OutgoingAction::PickItem(iid)),
+                        PendingInteract::EnterWaypoint => actions.push(OutgoingAction::EnterWaypoint),
+                        PendingInteract::None => {}
+                    }
+                }
+            } else {
+                move_dir = if dx > 4 { 1 } else if dx < -4 { -1 } else { 0 };
+                if dy < -26 && self.body.on_ground {
+                    want_jump = true;
+                }
+            }
+        }
+
+        // Step real Class_cs terrain physics (gravity, solid ground, walls, bridge, step-up!)
+        let hit_wall = self.body.step(map, move_dir, want_jump);
+        if hit_wall && self.walk_target.is_some() && self.body.on_ground {
+            // Auto-hop low steps/obstacles when walking to a tapped spot
+            self.body.step(map, move_dir, true);
+        }
+
+        // Update real animation state for CharPainter
+        if self.attack_anim_ticks > 0 {
+            self.anim_state = 4; // Attack
+        } else if !self.body.on_ground {
+            self.anim_state = if self.body.vy < 0 { 2 } else { 3 }; // Jump / Fall
+        } else if move_dir != 0 {
+            self.anim_state = 1; // Run
+        } else {
+            self.anim_state = 0; // Stand
+        }
+
+        // Advance animation/sync counter on every physics tick (online & preview)
+        self.move_sync_div = self.move_sync_div.wrapping_add(1);
+
+        // Sync real CMD_MOVE (1) smoothly to server every ~3 ticks when coordinates changed
+        if !self.is_map_preview && self.phase == SessionPhase::InGame {
+            let moved = (self.body.x - self.last_sent_x).abs() >= 6 || (self.body.y - self.last_sent_y).abs() >= 6;
+            if moved && (self.move_sync_div % 3 == 0 || move_dir == 0) {
+                self.last_sent_x = self.body.x;
+                self.last_sent_y = self.body.y;
+                actions.push(OutgoingAction::MoveTo(self.body.x as i16, self.body.y as i16));
+            }
+        }
+
+        actions
+    }
+
     pub fn reset_to_offline(&mut self, reason: String, phase: SessionPhase) {
         self.phase = phase;
         self.status_text = reason;
+        self.is_map_preview = false;
+        self.hold_dir = 0;
+        self.hold_jump = false;
+        self.walk_target = None;
+        self.pending_interact = PendingInteract::None;
         self.mobs.clear();
         self.npcs.clear();
         self.items.clear();

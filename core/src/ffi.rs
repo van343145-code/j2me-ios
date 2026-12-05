@@ -309,6 +309,21 @@ pub extern "C" fn nso_viewer_tap_world(wx: i32, wy: i32) {
 }
 
 #[no_mangle]
+pub extern "C" fn nso_viewer_set_input(dir: i8, jump: bool) {
+    if let Ok(mut h) = host().lock() { h.viewer_set_input(dir, jump); }
+}
+
+#[no_mangle]
+pub extern "C" fn nso_viewer_preview_map(map_id: u16, tile_id: u8, bg_id: u8) {
+    if let Ok(mut h) = host().lock() { h.enter_map_preview(map_id, tile_id, bg_id); }
+}
+
+#[no_mangle]
+pub extern "C" fn nso_viewer_preview_tick() {
+    if let Ok(mut h) = host().lock() { h.step_viewer_preview_tick(); }
+}
+
+#[no_mangle]
 pub extern "C" fn nso_viewer_control(action: *const c_char, arg: i32) {
     if let Ok(mut h) = host().lock() { h.viewer_control(&cstr(action), arg); }
 }

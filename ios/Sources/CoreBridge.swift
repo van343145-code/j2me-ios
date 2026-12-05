@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-// MARK: - Codable Models matching Rust HostRuntime JSON byte-for-byte
+// MARK: - Codable Models matching Rust HostRuntime v1.1.0 JSON byte-for-byte
 
 struct GameplayConfigModel: Codable, Equatable {
     var hp_min: Int
@@ -96,7 +96,25 @@ struct HostStateModel: Codable {
     let logs: [String]
 }
 
-// MARK: - Viewer Live Scene Models
+// MARK: - Real GameData SmallImage & PartInfo Viewer Models
+
+struct SmallRectModel: Codable {
+    let id: Int
+    let b: Int // 0..4 for Big0..Big4, or -1 for dynamic cache/img/<id>.png
+    let x: Int
+    let y: Int
+    let w: Int
+    let h: Int
+    let dx: Int
+    let dy: Int
+}
+
+struct PartSetModel: Codable {
+    let h: SmallRectModel?
+    let b: SmallRectModel?
+    let l: SmallRectModel?
+    let w: SmallRectModel?
+}
 
 struct ViewerMeModel: Codable {
     let char_id: Int
@@ -113,8 +131,11 @@ struct ViewerMeModel: Codable {
     let y: Int
     let dir: Int
     let head: Int
+    let anim: Int
+    let on_ground: Bool
     let sel_skill: Int
     let kills: Int
+    let parts: PartSetModel?
 }
 
 struct ViewerCharSlotModel: Codable, Identifiable {
@@ -136,6 +157,7 @@ struct ViewerWaypointModel: Codable {
 struct ViewerMobModel: Codable, Identifiable {
     let id: Int
     let tid: Int
+    let name: String
     let hp: Int
     let max_hp: Int
     let lv: Int
@@ -148,15 +170,19 @@ struct ViewerMobModel: Codable, Identifiable {
 struct ViewerNpcModel: Codable, Identifiable {
     let id: Int
     let tid: Int
+    let name: String
     let x: Int
     let y: Int
+    let parts: PartSetModel?
 }
 
 struct ViewerItemModel: Codable, Identifiable {
     let id: Int
     let tid: Int
+    let name: String
     let x: Int
     let y: Int
+    let icon: SmallRectModel?
 }
 
 struct ViewerPlayerModel: Codable, Identifiable {
@@ -167,6 +193,7 @@ struct ViewerPlayerModel: Codable, Identifiable {
     let y: Int
     let dir: Int
     let head: Int
+    let parts: PartSetModel?
 }
 
 struct ViewerFxModel: Codable {
@@ -184,12 +211,20 @@ struct ViewerFloatModel: Codable {
     let life: Int
 }
 
+struct ViewerSkillModel: Codable, Identifiable {
+    let id: Int
+    let name: String
+    let icon: SmallRectModel?
+}
+
 struct ViewerBagItemModel: Codable, Identifiable {
     var id: Int { idx }
     let idx: Int
     let tid: Int
+    let name: String
     let qty: Int
     let lock: Bool
+    let icon: SmallRectModel?
 }
 
 struct ViewerZoneModel: Codable, Identifiable {
@@ -210,11 +245,13 @@ struct ViewerSceneModel: Codable {
     let user: String
     let auto: Bool
     let gdl: Bool
+    let preview: Bool
     let phase: String
     let status: String
     let ping: Int
     let rx: UInt64
     let tx: UInt64
+    let img_cache: String
     let map_id: Int
     let map_name: String
     let tile_id: Int
@@ -230,7 +267,7 @@ struct ViewerSceneModel: Codable {
     let players: [ViewerPlayerModel]
     let effects: [ViewerFxModel]
     let floats: [ViewerFloatModel]
-    let skills: [Int]
+    let skills: [ViewerSkillModel]
     let bag: [ViewerBagItemModel]
     let zones: [ViewerZoneModel]
     let chat: [String]
@@ -238,7 +275,7 @@ struct ViewerSceneModel: Codable {
     let npc_dialog: ViewerNpcDialogModel?
 }
 
-// MARK: - NSO Known Map Catalog (161 maps bundled)
+// MARK: - NSO Map Catalog (161 maps bundled from NSOVTIDOL.jar)
 
 struct NsoMapEntry: Identifiable {
     let id: Int
@@ -282,7 +319,7 @@ struct NsoMapEntry: Identifiable {
     }
 }
 
-// MARK: - CoreBridge (Host + Viewer FFI Coordinator)
+// MARK: - CoreBridge
 
 final class CoreBridge: ObservableObject {
     @Published var hostState: HostStateModel?
@@ -332,6 +369,7 @@ final class CoreBridge: ObservableObject {
 
     func refreshViewer() {
         guard isViewerPresented else { return }
+        nso_viewer_preview_tick()
         guard let cPtr = nso_viewer_scene_json() else { return }
         defer { nso_core_free_str(cPtr) }
         let str = String(cString: cPtr)
@@ -351,12 +389,14 @@ final class CoreBridge: ObservableObject {
         refreshHost()
         refreshViewer()
         viewerTimer?.invalidate()
-        viewerTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+        // 20Hz smooth terrain physics & real-time scene updates while Viewer is open
+        viewerTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             self?.refreshViewer()
         }
     }
 
     func closeViewer() {
+        nso_viewer_set_input(0, false)
         viewerTimer?.invalidate()
         viewerTimer = nil
         isViewerPresented = false
@@ -367,6 +407,15 @@ final class CoreBridge: ObservableObject {
 
     func tapWorld(wx: Int32, wy: Int32) {
         nso_viewer_tap_world(wx, wy)
+        refreshViewer()
+    }
+
+    func setInput(dir: Int8, jump: Bool) {
+        nso_viewer_set_input(dir, jump)
+    }
+
+    func enterMapPreview(mapId: UInt16, tileId: UInt8 = 0, bgId: UInt8 = 255) {
+        nso_viewer_preview_map(mapId, tileId, bgId)
         refreshViewer()
     }
 

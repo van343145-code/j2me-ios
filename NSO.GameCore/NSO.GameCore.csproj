@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework Condition="'$(NsoCoreTfm)' != ''">$(NsoCoreTfm)</TargetFramework>
+    <TargetFramework Condition="'$(NsoCoreTfm)' == ''">net9.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CS0108;CS0114;CS0162;CS0168;CS0169;CS0219;CS0414;CS0618;CS0649;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625;SYSLIB0014</NoWarn>
+  </PropertyGroup>
+</Project>

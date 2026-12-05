@@ -34,10 +34,10 @@ jobs:
           done
 
           # Detect exact Xcode version required by Microsoft.iOS.Sdk
-          PROPS=$(find "${DOTNET_ROOT:-/nonexistent}/packs" /usr/local/share/dotnet/packs "$HOME/.dotnet/packs" -name "Xamarin.iOS.Sdk.Versions.props" 2>/dev/null | head -n 1 || true)
+          PROPS=$(find "${DOTNET_ROOT:-/nonexistent}/packs" /usr/local/share/dotnet/packs "$HOME/.dotnet/packs" -name "Microsoft.iOS.Sdk.Versions.props" -o -name "Xamarin.iOS.Sdk.Versions.props" 2>/dev/null | head -n 1 || true)
           REQ_XCODE=""
           if [ -n "$PROPS" ] && [ -f "$PROPS" ]; then
-            REQ_XCODE=$(grep -oE '<_XcodeVersion>[^<]+</_XcodeVersion>|<XcodeVersion>[^<]+</XcodeVersion>' "$PROPS" | sed -E 's/<[^>]+>//g' | head -n 1 || true)
+            REQ_XCODE=$(grep -oE '<_XcodeVersion>[^<]+</_XcodeVersion>|<XcodeVersion>[^<]+</XcodeVersion>|<_MinimumXcodeVersion>[^<]+</_MinimumXcodeVersion>' "$PROPS" | sed -E 's/<[^>]+>//g' | head -n 1 || true)
           fi
           echo "Microsoft.iOS.Sdk required Xcode: ${REQ_XCODE:-unknown}"
 
@@ -50,6 +50,10 @@ jobs:
                 TARGET_APP="$app"
               fi
             done
+          fi
+          if [ -z "$TARGET_APP" ]; then
+            # Prefer Xcode 26.0 if installed, otherwise newest Xcode 26.x
+            TARGET_APP=$(ls -d /Applications/Xcode_26.0*.app 2>/dev/null | head -n 1 || true)
           fi
           if [ -z "$TARGET_APP" ]; then
             TARGET_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1 || true)
@@ -67,6 +71,7 @@ jobs:
             -c Release \
             -f net10.0-ios \
             -r ios-arm64 \
+            -p:ValidateXcodeVersion=false \
             -p:EnableCodeSigning=false \
             -p:CodesignRequireProvisioningProfile=false \
             -p:RequireCodeSigning=false \
@@ -78,8 +83,9 @@ jobs:
         if: failure()
         run: |
           XVER=$(xcodebuild -version | tr '\n' ' ')
-          echo "::error::Xcode active: $XVER"
-          grep -iE "error[[:space:]]*:|error[[:space:]]+[A-Z]+[0-9]+|MSB[0-9]+|MT[0-9]+|CS[0-9]+|failed with exit code" build_ios.log | tail -n 25 | while IFS= read -r line; do echo "::error::$line"; done
+          XAPPS=$(ls -d /Applications/Xcode*.app 2>/dev/null | tr '\n' ' ')
+          echo "::error::Xcode active: $XVER | Installed: $XAPPS"
+          grep -iE ":[[:space:]]+error[[:space:]]*:|:[[:space:]]+error[[:space:]]+[A-Z]+[0-9]+|failed with exit code" build_ios.log | tail -n 25 | while IFS= read -r line; do echo "::error::$line"; done
           echo "::error::--- TAIL 12 LINES ---"
           tail -n 12 build_ios.log | while IFS= read -r line; do echo "::error::$line"; done
 

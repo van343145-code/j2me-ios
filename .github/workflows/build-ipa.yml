@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-ipa:
     runs-on: macos-latest
@@ -56,3 +59,14 @@ jobs:
         with:
           name: NSOVTIDOL-QLTK-unsigned-ipa
           path: dist/NSOVTIDOL-QLTK-unsigned.ipa
+
+      - name: Publish Direct Download Release (.ipa)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest-ipa --yes || true
+          git tag -f latest-ipa
+          git push -f origin latest-ipa
+          gh release create latest-ipa dist/NSOVTIDOL-QLTK-unsigned.ipa \
+            --title "NSOVTIDOL QLTK iOS (.ipa)" \
+            --notes "Bản build tự động mới nhất cho iOS 15+ (TrollStore / Sideloadly / AltStore)."

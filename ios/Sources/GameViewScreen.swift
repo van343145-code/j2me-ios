@@ -40,7 +40,7 @@ final class NsoAssetCache {
         let clamped = rect.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         guard clamped.width >= 1, clamped.height >= 1, let sub = cg.cropping(to: clamped) else { return nil }
         let im = Image(decorative: sub, scale: 1.0).interpolation(.none)
-        slicedImages[key] = im
+        slicedImages[cacheKey] = im
         return im
     }
 
@@ -50,11 +50,9 @@ final class NsoAssetCache {
         let clamped = rect.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         guard clamped.width >= 1, clamped.height >= 1, let sub = cg.cropping(to: clamped) else { return nil }
         let out = UIImage(cgImage: sub)
-        croppedUIImages[keyOrFallback(cacheKey)] = out
+        croppedUIImages[cacheKey] = out
         return out
     }
-
-    private func keyOrFallback(_ k: String) -> String { k }
 
     /// Resolves a REAL server SmallImage (`Big0..Big4` atlas OR dynamic `cache/img/<id>.png` with exact `Class_fn.java:163` 3-frame vertical strip slicing when `height > 35`!).
     func smallImageWithSize(_ sr: SmallRectModel, cacheDir: String, now: TimeInterval = 0) -> (Image, CGSize)? {

@@ -267,10 +267,9 @@ struct GameViewScreen: View {
     @State private var isAttackPressed = false
     @State private var isFocusPressed = false
     @State private var zoomMode: Int = 1 // 0=Xa, 1=Chuẩn 420x320, 2=Gần
-    @State private var showVtHud: Bool = true
+    @State private var useAnalogStick: Bool = false // false = 3-arrow D-Pad (Class_eu default), true = Shuriken Analog (hd/analog1+2)
+    @State private var analogOffset: CGSize = .zero
     @State private var showBottomMenuBar = false // Exact `Class_fb` (`audit_menu_popup.png`) bottom `btnlBig0` tile bar!
-    @State private var showGameMenu = false      // Exact `ZModForm` (`audit_zmod_page_0.png` / `page_1.png`)!
-    @State private var menuSubTab: Int = 0       // 0=Menu Chức Năng (grid), 1=Train & Auto, 2=Hiển thị & Khu
     @State private var showBagSheet = false
     @State private var showZoneSheet = false
     @State private var showPreviewMapPicker = false
@@ -613,38 +612,27 @@ struct GameViewScreen: View {
                 }
                 .ignoresSafeArea()
 
-                // Exact Top Bar Hit Targets (`real_3_kojin.png`: topbar tap + `[Vạn Trần Idol]` + `hd/menu.png` + `hd/chat.png` + `hd/mapborder.png`)
+                // Exact Top Bar Hit Targets (`real_3_kojin.png`: `hd/menu.png` + `hd/chat.png` + `hd/mapborder.png` + `[QLTK]`)
                 topHudOverlay(scene: scene, accounts: accounts, safeTop: safeTop, safeRight: safeRight, isPortrait: isPortrait)
 
-                // Exact Floating Corner Touch Controls (`real_3_kojin.png` 1:1 — triangle D-Pad bottom-left, `hd/right.png` + 5 `hd/skill.png` bottom-right!)
-                if !showBottomMenuBar && !showGameMenu {
-                    VStack(spacing: 3) {
-                        Spacer()
-                        if let lastChat = scene.chat.last {
-                            NsoPixelText(
-                                text: lastChat,
-                                font: .tahoma7White,
-                                outline: .tahoma7Black,
-                                scale: 1.05
-                            )
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.45))
-                            .cornerRadius(4)
-                        }
-                        HStack(alignment: .bottom, spacing: 6) {
-                            dpadAndPotionsCluster(scene: scene, compact: isPortrait)
-                            Spacer(minLength: 4)
-                            skillsAndBigAttackCluster(scene: scene, compact: isPortrait)
-                        }
-                        .padding(.horizontal, max(8, safeLeft))
-                        .padding(.bottom, max(6, safeBottom))
-                    }
+                // EXACT `Class_eu.a(false)` TOUCH CONTROL COORDINATES (`DumpHudCoords` verified from `NSOVTIDOL-v1.0.18.jar`!!):
+                //  - Bottom-Left: 3-Arrow D-Pad (`hh,kn`, `pf,oq`, `ie,ks`) or Shuriken Analog (`hd/analog1`+`analog2`)
+                //  - Bottom-Center: 5 `hd/skill.png` slots centered horizontally at bottom (`ha+hg[0..4], ib[0..4]`) with real cooldown curtain!
+                //  - Bottom-Right: Exact NSO semicircle arc — `hd/right.png` (`nd,kt`), `hd/focus.png` ABOVE (`il,jd`), `hd/hpp.png` UPPER-LEFT (`qa,no`), `hd/mpp.png` LEFT (`qh,nj`)!
+                if !showBottomMenuBar {
+                    exactClassEuTouchControls(
+                        scene: scene,
+                        viewSize: geo.size,
+                        safeLeft: safeLeft,
+                        safeRight: safeRight,
+                        safeBottom: safeBottom,
+                        isPortrait: isPortrait
+                    )
                     .ignoresSafeArea()
                 }
 
                 // Exact `Class_fb` (`audit_menu_popup.png`) Horizontal `hd/btnlBig0.png` Cloud-Tile Menu Drawer!
-                if showBottomMenuBar && !showGameMenu {
+                if showBottomMenuBar {
                     VStack {
                         Spacer()
                         classFbBottomMenuBar(scene: scene, isPortrait: isPortrait)
@@ -676,14 +664,6 @@ struct GameViewScreen: View {
                         .padding(.horizontal, 10)
                         .padding(.bottom, max(78, safeBottom + 72))
                     }
-                }
-
-                // Exact `audit_zmod_page_0.png` / `audit_zmod_page_1.png` Silver-Cornered In-Game `ZModForm` Modal
-                if showGameMenu {
-                    Color.black.opacity(0.42)
-                        .ignoresSafeArea()
-                        .onTapGesture { showGameMenu = false }
-                    inGameZModModal(scene: scene, isPortrait: isPortrait)
                 }
 
                 // Authentic Wooden NPC Menu Dialog (ONLY real interactive CMD -24/39/40 dialogs — CMD 38 promo bubbles are already suppressed!)
@@ -736,13 +716,7 @@ struct GameViewScreen: View {
         }
     }
 
-    private static let hudClockFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss - dd/MM"
-        return f
-    }()
-
-    // MARK: - Top Bar Hit Targets (`real_3_kojin.png` 1:1 — clean `[Vạn Trần Idol]` + clock + `hd/menu.png` + `hd/chat.png` + `hd/mapborder.png`!)
+    // MARK: - Pure 1:1 NSO Top Bar (`hd/topbar.png` + `hd/menu.png` + `hd/chat.png` + `hd/mapborder.png` + compact `MainForm` back button)
 
     private func topHudOverlay(
         scene: ViewerSceneModel,
@@ -753,47 +727,39 @@ struct GameViewScreen: View {
     ) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 4) {
-                // Tap top-left `hd/topbar.png` (141x45) to toggle yellow VTStatusHud!
+                // Reserve space over top-left `hd/topbar.png` (141x45)
                 Color.clear
                     .frame(width: 142, height: 48)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        showVtHud.toggle()
-                    }
 
                 Spacer(minLength: 2)
 
-                // Exact `real_3_kojin.png` Top-Center `[Vạn Trần Idol]` + Live Clock `HH:mm:ss - dd/MM` in bitmap pixel font!
-                // Tap to open/close `Class_fb` bottom tile bar (or cycle accounts if multiple)!
-                VStack(spacing: 2) {
-                    NsoPixelText(
-                        text: "[Vạn Trần Idol]",
-                        font: .tahoma7bBlue,
-                        outline: .tahoma7Black,
-                        scale: isPortrait ? 1.0 : 1.1,
-                        fallbackColor: .cyan
-                    )
-                    NsoPixelText(
-                        text: Self.hudClockFormatter.string(from: Date(timeIntervalSince1970: bridge.viewerSceneTimestamp)),
-                        font: .tahoma7Yellow,
-                        outline: .tahoma7Black,
-                        scale: isPortrait ? 0.92 : 1.0,
-                        fallbackColor: NsoPalette.yellowInput
-                    )
-                }
-                .padding(.top, 5)
-                .contentShape(Rectangle())
-                .onTapGesture {
+                // Compact top-center map title / MainForm return button (clean, zero Auto HUD clutter!)
+                HStack(spacing: 5) {
                     if accounts.count > 1 && scene.account_id != UInt32.max {
-                        stepAccount(delta: 1, accounts: accounts, currentId: scene.account_id)
-                    } else {
-                        showBottomMenuBar.toggle()
+                        Button {
+                            stepAccount(delta: -1, accounts: accounts, currentId: scene.account_id)
+                        } label: {
+                            NsoPixelText(text: "<", font: .tahoma7bYellow, outline: .tahoma7Black, scale: 1.05)
+                        }
+                    }
+                    Button {
+                        bridge.closeViewer()
+                    } label: {
+                        NsoPixelText(text: "[QLTK]", font: .tahoma7bYellow, outline: .tahoma7Black, scale: 1.0)
+                    }
+                    if accounts.count > 1 && scene.account_id != UInt32.max {
+                        Button {
+                            stepAccount(delta: 1, accounts: accounts, currentId: scene.account_id)
+                        } label: {
+                            NsoPixelText(text: ">", font: .tahoma7bYellow, outline: .tahoma7Black, scale: 1.05)
+                        }
                     }
                 }
+                .padding(.top, 7)
 
                 Spacer(minLength: 2)
 
-                // Top-Right: `hd/menu.png` (27x27) + `hd/chat.png` (27x27) IMMEDIATELY LEFT OF `hd/mapborder.png` Minimap (exact `real_3_kojin.png`!)
+                // Top-Right: `hd/menu.png` (27x27) + `hd/chat.png` (27x27) IMMEDIATELY LEFT OF `hd/mapborder.png` Minimap (exact `Class_eu`!)
                 HStack(alignment: .top, spacing: 4) {
                     Button {
                         showBottomMenuBar.toggle()
@@ -818,7 +784,7 @@ struct GameViewScreen: View {
                     }
                     .padding(.top, 6)
 
-                    // Hit area over `hd/mapborder.png` minimap (76x52) -> opens Zone / 161-Map Picker!
+                    // Hit area over `hd/mapborder.png` minimap (78x54) -> opens Zone / 161-Map Picker!
                     Color.clear
                         .frame(width: 78, height: 54)
                         .contentShape(Rectangle())
@@ -840,16 +806,11 @@ struct GameViewScreen: View {
         }
     }
 
-    // MARK: - Exact `Class_fb` (`audit_menu_popup.png`) Bottom Horizontal `hd/btnlBig0.png` Cloud-Tile Menu Bar!
+    // MARK: - Pure Game `Class_fb` (`audit_menu_popup.png`) Bottom Horizontal `hd/btnlBig0.png` Menu Bar (NO Auto/Train UI inside!)
 
     private func classFbBottomMenuBar(scene: ViewerSceneModel, isPortrait: Bool) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                NsoBigCloudTile(title: "VTninja\nPro", selected: true, size: 59) {
-                    showBottomMenuBar = false
-                    menuSubTab = 0
-                    showGameMenu = true
-                }
                 NsoBigCloudTile(title: "Hành\ntrang", selected: false, size: 59) {
                     showBottomMenuBar = false
                     showBagSheet = true
@@ -864,11 +825,14 @@ struct GameViewScreen: View {
                         showZoneSheet = true
                     }
                 }
-                if !scene.preview {
-                    NsoBigCloudTile(title: scene.auto ? "Auto:\nBật" : "Auto:\nTắt", selected: scene.auto, size: 59) {
-                        bridge.toggleAuto(scene.account_id)
-                        bridge.refreshViewer()
+                if !scene.waypoints.isEmpty {
+                    NsoBigCloudTile(title: "Qua\nMap", selected: false, size: 59) {
+                        showBottomMenuBar = false
+                        bridge.viewerControl("waypoint")
                     }
+                }
+                NsoBigCloudTile(title: useAnalogStick ? "Phím\nMũi Tên" : "Cần\nAnalog", selected: useAnalogStick, size: 59) {
+                    useAnalogStick.toggle()
                 }
                 NsoBigCloudTile(title: isPortrait ? "Xoay\nNgang" : "Xoay\nDọc", selected: false, size: 59) {
                     showBottomMenuBar = false
@@ -880,7 +844,7 @@ struct GameViewScreen: View {
                 NsoBigCloudTile(title: "GDL\n\(scene.gdl ? "Bật" : "Tắt")", selected: scene.gdl, size: 59) {
                     bridge.viewerControl("toggle_gdl")
                 }
-                NsoBigCloudTile(title: "Về\nQLTK", selected: false, size: 59) {
+                NsoBigCloudTile(title: "Main\nForm", selected: true, size: 59) {
                     showBottomMenuBar = false
                     bridge.closeViewer()
                 }
@@ -892,75 +856,255 @@ struct GameViewScreen: View {
         }
     }
 
-    // MARK: - Exact `real_3_kojin.png` 3-Arrow Triangle D-Pad (`hd/button.png` + `hd/arrow.png`) + Potions
+    // MARK: - EXACT `Class_eu.a(false)` TOUCH BUTTON COORDINATES (`DumpHudCoords` verified from `NSOVTIDOL-v1.0.18.jar`!)
 
-    private func dpadAndPotionsCluster(scene: ViewerSceneModel, compact: Bool) -> some View {
-        let btnW: CGFloat = compact ? 34 : 36
-        let clusterW: CGFloat = compact ? 104 : 112
-        let clusterH: CGFloat = compact ? 74 : 80
+    private func exactClassEuTouchControls(
+        scene: ViewerSceneModel,
+        viewSize: CGSize,
+        safeLeft: CGFloat,
+        safeRight: CGFloat,
+        safeBottom: CGFloat,
+        isPortrait: Bool
+    ) -> some View {
+        let W = viewSize.width
+        let H = viewSize.height
+        let padL = max(6, safeLeft)
+        let padR = max(6, safeRight)
+        let padB = max(8, safeBottom)
 
-        return HStack(alignment: .bottom, spacing: 5) {
-            // Exact `real_3_kojin.png` 3-Circle Triangle Arrow Cluster (drag straight down between Left/Right to drop platform!)
-            ZStack {
-                // UP / Double-Jump (Khinh công) at top-center
-                dpadVisual(angleDeg: -90, pressed: isUpHeld, size: btnW, dark: scene.gdl)
-                    .position(x: clusterW * 0.5, y: btnW * 0.48)
-                // LEFT at bottom-left
-                dpadVisual(angleDeg: 180, pressed: isLeftHeld, size: btnW, dark: scene.gdl)
-                    .position(x: btnW * 0.5, y: clusterH - btnW * 0.48)
-                // RIGHT at bottom-right
-                dpadVisual(angleDeg: 0, pressed: isRightHeld, size: btnW, dark: scene.gdl)
-                    .position(x: clusterW - btnW * 0.5, y: clusterH - btnW * 0.48)
+        // Exact `Class_eu` button sizes
+        let dBtn: CGFloat = isPortrait ? 34 : 38
+        let dGapX: CGFloat = isPortrait ? 46 : 58
+        let dUpOffY: CGFloat = isPortrait ? 34 : 40
+        let skillD: CGFloat = isPortrait ? 26 : 30
+        let skillStride: CGFloat = isPortrait ? 28.5 : 33
+        let bigD: CGFloat = isPortrait ? 52 : 58
+        let arcBtn: CGFloat = isPortrait ? 33 : 36
+
+        // Exact `Class_eu` coordinates (`DumpHudCoords` 420x320 / 600x284 / 320x480):
+        //  - Bottom-Left D-Pad (`hh,kn`, `pf,oq`, `ie,ks`)
+        let leftCenterX = padL + dBtn * 0.5 + 2
+        let rightCenterX = leftCenterX + dGapX
+        let bottomRowY = H - padB - dBtn * 0.5 - 4
+        let upCenterX = (leftCenterX + rightCenterX) * 0.5
+        let upCenterY = bottomRowY - dUpOffY
+
+        //  - Bottom-Right Semicircle Arc (`nd,kt` Attack, `il,jd` Focus ABOVE, `qa,no` HP UPPER-LEFT, `qh,nj` MP LEFT!)
+        let atkX = W - padR - bigD * 0.5 - 2
+        let atkY = H - padB - bigD * 0.5 - 4
+        let focusX = atkX + 4
+        let focusY = atkY - bigD * 0.5 - arcBtn * 0.5 - 6
+        let hpX = atkX - bigD * 0.5 - arcBtn * 0.48 - 6
+        let hpY = atkY - arcBtn * 0.72
+        let mpX = atkX - bigD * 0.5 - arcBtn * 0.52 - 12
+        let mpY = bottomRowY
+
+        //  - Bottom-Center 5 `hd/skill.png` Slots (`ha + hg[0..4], ib[0..4]`) centered cleanly between D-Pad & MP Potion!
+        let skillsTotalW = skillStride * 4 + skillD
+        let leftClear = rightCenterX + dBtn * 0.5 + 6
+        let rightClear = mpX - arcBtn * 0.5 - 6
+        let skillStartX: CGFloat
+        let skillCenterY: CGFloat
+        if (rightClear - leftClear) >= skillsTotalW {
+            skillStartX = (leftClear + rightClear - skillsTotalW) * 0.5 + skillD * 0.5
+            skillCenterY = H - padB - skillD * 0.5 - 4
+        } else {
+            // Compact Portrait width fallback (<= 320pt): sit cleanly centered above bottom row with zero overlap!
+            skillStartX = (W - skillsTotalW) * 0.5 + skillD * 0.5
+            skillCenterY = bottomRowY - dBtn - 12
+        }
+
+        return ZStack {
+            // Live chat bubble right above skill bar
+            if let lastChat = scene.chat.last {
+                NsoPixelText(text: lastChat, font: .tahoma7White, outline: .tahoma7Black, scale: 1.0)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.45))
+                    .cornerRadius(4)
+                    .position(x: W * 0.5, y: skillCenterY - skillD - 14)
             }
-            .frame(width: clusterW, height: clusterH)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { val in
-                        let lx = val.location.x
-                        let ly = val.location.y
-                        let wantUp = ly < clusterH * 0.45 && lx > clusterW * 0.22 && lx < clusterW * 0.78
-                        let wantLeft = lx < clusterW * 0.38 && ly >= clusterH * 0.30
-                        let wantRight = lx > clusterW * 0.62 && ly >= clusterH * 0.30
-                        let wantDown = !wantUp && !wantLeft && !wantRight && ly >= clusterH * 0.55
 
-                        isUpHeld = wantUp
-                        isLeftHeld = wantLeft
-                        isRightHeld = wantRight
-                        isDownHeld = wantDown
+            // 1. BOTTOM-LEFT: Exact 3-Arrow D-Pad (`hd/button` + `hd/arrow`) OR Shuriken Analog (`hd/analog1` + `hd/analog2`)
+            if useAnalogStick {
+                ZStack {
+                    if let base = NsoAssetCache.shared.uiImage(subdir: "hd", name: "analog1", dark: scene.gdl) {
+                        Image(uiImage: base).interpolation(.none).resizable().frame(width: 74, height: 74)
+                    }
+                    if let knob = NsoAssetCache.shared.uiImage(subdir: "hd", name: "analog2", dark: scene.gdl) {
+                        Image(uiImage: knob).interpolation(.none).resizable().frame(width: 32, height: 34)
+                            .offset(analogOffset)
+                    }
+                }
+                .frame(width: 96, height: 96)
+                .contentShape(Circle())
+                .position(x: padL + 46, y: H - padB - 48)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            let dx = val.location.x - 48
+                            let dy = val.location.y - 48
+                            let maxR: CGFloat = 22
+                            let dist = max(1, hypot(dx, dy))
+                            let cl = min(maxR, dist)
+                            analogOffset = CGSize(width: dx / dist * cl, height: dy / dist * cl)
 
-                        let newDir: Int8 = wantLeft ? -1 : (wantRight ? 1 : 0)
-                        let fireJump = wantUp && !dpadJumpTriggered
-                        if !wantUp { dpadJumpTriggered = false }
-                        if fireJump { dpadJumpTriggered = true }
+                            let newDir: Int8 = dx < -10 ? -1 : (dx > 10 ? 1 : 0)
+                            let wantUp = dy < -14
+                            let wantDown = dy > 18 && abs(dx) < 18
+                            let fireJump = wantUp && !dpadJumpTriggered
+                            if !wantUp { dpadJumpTriggered = false }
+                            if fireJump { dpadJumpTriggered = true }
+                            if newDir != activeDir || fireJump || wantDown {
+                                activeDir = newDir
+                                bridge.setInput(dir: newDir, jump: fireJump, down: wantDown)
+                            }
+                        }
+                        .onEnded { _ in
+                            analogOffset = .zero
+                            dpadJumpTriggered = false
+                            activeDir = 0
+                            bridge.setInput(dir: 0, jump: false, down: false)
+                        }
+                )
+            } else {
+                let clusterW = dGapX + dBtn + 12
+                let clusterH = dUpOffY + dBtn + 10
+                let clusterCenterX = upCenterX
+                let clusterCenterY = (upCenterY + bottomRowY) * 0.5
+                ZStack {
+                    dpadVisual(angleDeg: -90, pressed: isUpHeld, size: dBtn, dark: scene.gdl)
+                        .position(x: clusterW * 0.5, y: dBtn * 0.5 + 2)
+                    dpadVisual(angleDeg: 180, pressed: isLeftHeld, size: dBtn, dark: scene.gdl)
+                        .position(x: dBtn * 0.5 + 4, y: clusterH - dBtn * 0.5 - 2)
+                    dpadVisual(angleDeg: 0, pressed: isRightHeld, size: dBtn, dark: scene.gdl)
+                        .position(x: clusterW - dBtn * 0.5 - 4, y: clusterH - dBtn * 0.5 - 2)
+                }
+                .frame(width: clusterW, height: clusterH)
+                .contentShape(Rectangle())
+                .position(x: clusterCenterX, y: clusterCenterY)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            let lx = val.location.x
+                            let ly = val.location.y
+                            let wantUp = ly < clusterH * 0.45 && lx > clusterW * 0.20 && lx < clusterW * 0.80
+                            let wantLeft = lx < clusterW * 0.40 && ly >= clusterH * 0.30
+                            let wantRight = lx > clusterW * 0.60 && ly >= clusterH * 0.30
+                            let wantDown = !wantUp && !wantLeft && !wantRight && ly >= clusterH * 0.55
 
-                        if newDir != activeDir || fireJump || wantDown {
-                            activeDir = newDir
-                            bridge.setInput(dir: newDir, jump: fireJump, down: wantDown)
+                            isUpHeld = wantUp
+                            isLeftHeld = wantLeft
+                            isRightHeld = wantRight
+                            isDownHeld = wantDown
+
+                            let newDir: Int8 = wantLeft ? -1 : (wantRight ? 1 : 0)
+                            let fireJump = wantUp && !dpadJumpTriggered
+                            if !wantUp { dpadJumpTriggered = false }
+                            if fireJump { dpadJumpTriggered = true }
+                            if newDir != activeDir || fireJump || wantDown {
+                                activeDir = newDir
+                                bridge.setInput(dir: newDir, jump: fireJump, down: wantDown)
+                            }
+                        }
+                        .onEnded { _ in
+                            isUpHeld = false
+                            isLeftHeld = false
+                            isRightHeld = false
+                            isDownHeld = false
+                            dpadJumpTriggered = false
+                            activeDir = 0
+                            bridge.setInput(dir: 0, jump: false, down: false)
+                        }
+                )
+            }
+
+            // 2. BOTTOM-CENTER: Exact 5 `hd/skill.png` Slots (`ha+hg[0..4], ib[0..4]`) with Real Server Icons + Cooldown Curtain Sweep!
+            ForEach(0..<5, id: \.self) { idx in
+                let sx = skillStartX + CGFloat(idx) * skillStride
+                let sk: ViewerSkillModel? = idx < scene.skills.count ? scene.skills[idx] : nil
+                let cdLeft = max(0, sk?.cd_left ?? 0)
+                let cdTotal = max(1, sk?.cd_total ?? 550)
+                let cdFrac = min(1.0, CGFloat(cdLeft) / CGFloat(cdTotal))
+
+                Button {
+                    bridge.viewerControl("skill", arg: Int32(idx))
+                } label: {
+                    ZStack {
+                        if let slot = NsoAssetCache.shared.uiImage(subdir: "hd", name: "skill", dark: scene.gdl) {
+                            Image(uiImage: slot).interpolation(.none).resizable().frame(width: skillD, height: skillD)
+                        }
+                        if let sr = sk?.icon, let realIcon = NsoAssetCache.shared.smallUIImage(sr, cacheDir: scene.img_cache) {
+                            Image(uiImage: realIcon).interpolation(.none).resizable().frame(width: skillD - 7, height: skillD - 7)
+                        } else if let fallback = NsoAssetCache.shared.cropUIImage(subdir: "img", sheet: "Big4", rect: skillIconRects[idx], cacheKey: "sk_\(idx)") {
+                            Image(uiImage: fallback).interpolation(.none).resizable().frame(width: skillD - 7, height: skillD - 7)
+                        }
+                        // Exact `Class_dm.a()` vertical dark cooldown curtain sweep!
+                        if cdLeft > 0 {
+                            VStack(spacing: 0) {
+                                Spacer(minLength: 0)
+                                Color.black.opacity(0.62).frame(height: (skillD - 4) * cdFrac)
+                            }
+                            .frame(width: skillD - 4, height: skillD - 4)
+                            if cdLeft >= 1000 {
+                                NsoPixelText(text: "\(cdLeft / 1000)", font: .numberWhite, outline: nil, scale: 0.95)
+                            }
                         }
                     }
-                    .onEnded { _ in
-                        isUpHeld = false
-                        isLeftHeld = false
-                        isRightHeld = false
-                        isDownHeld = false
-                        dpadJumpTriggered = false
-                        activeDir = 0
-                        bridge.setInput(dir: 0, jump: false, down: false)
-                    }
-            )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 2)
+                            .stroke(scene.me.sel_skill == idx ? Color.yellow : Color.clear, lineWidth: 1.5)
+                    )
+                }
+                .position(x: sx, y: skillCenterY)
+            }
 
-            // Real HP/MP Potions (`hd/button.png` + `hd/hpp.png` / `hd/mpp.png`)
-            if !scene.preview {
-                VStack(spacing: 4) {
-                    Button { bridge.viewerControl("use_hp_pot") } label: {
-                        nsoRoundHudIcon(iconName: "hpp", badge: scene.me.hp_pots > 0 ? "\(scene.me.hp_pots)" : nil, pressed: false, size: compact ? 30 : 33, dark: scene.gdl)
+            // 3. BOTTOM-RIGHT EXACT `Class_eu` ARC:
+            //    - `hd/focus.png` DIRECTLY ABOVE `hd/right.png` (`il, jd`)
+            //    - `hd/hpp.png` DIAGONALLY UPPER-LEFT of `hd/right.png` (`qa, no`)
+            //    - `hd/mpp.png` DIRECTLY LEFT of `hd/right.png` (`qh, nj`)
+            //    - `hd/right.png` / `hd/right2.png` (`nd, kt`) AT BOTTOM-RIGHT CORNER!
+            Button {
+                isFocusPressed = true
+                bridge.viewerControl("focus")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { isFocusPressed = false }
+            } label: {
+                nsoRoundHudIcon(iconName: "focus", badge: nil, pressed: isFocusPressed, size: arcBtn, dark: scene.gdl)
+            }
+            .position(x: focusX, y: focusY)
+
+            Button {
+                bridge.viewerControl("use_hp_pot")
+            } label: {
+                nsoRoundHudIcon(iconName: "hpp", badge: scene.me.hp_pots > 0 ? "\(scene.me.hp_pots)" : nil, pressed: false, size: arcBtn, dark: scene.gdl)
+            }
+            .position(x: hpX, y: hpY)
+
+            Button {
+                bridge.viewerControl("use_mp_pot")
+            } label: {
+                nsoRoundHudIcon(iconName: "mpp", badge: scene.me.mp_pots > 0 ? "\(scene.me.mp_pots)" : nil, pressed: false, size: arcBtn, dark: scene.gdl)
+            }
+            .position(x: mpX, y: mpY)
+
+            Button {
+                isAttackPressed = true
+                bridge.viewerControl("skill", arg: Int32(scene.me.sel_skill))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { isAttackPressed = false }
+            } label: {
+                ZStack {
+                    let bName = isAttackPressed ? "right2" : "right"
+                    if let big = NsoAssetCache.shared.uiImage(subdir: "hd", name: bName, dark: scene.gdl) {
+                        Image(uiImage: big).interpolation(.none).resizable().frame(width: bigD, height: bigD)
                     }
-                    Button { bridge.viewerControl("use_mp_pot") } label: {
-                        nsoRoundHudIcon(iconName: "mpp", badge: scene.me.mp_pots > 0 ? "\(scene.me.mp_pots)" : nil, pressed: false, size: compact ? 30 : 33, dark: scene.gdl)
+                    let sIdx = abs(scene.me.sel_skill) % 5
+                    if sIdx < scene.skills.count, let sr = scene.skills[sIdx].icon,
+                       let realIcon = NsoAssetCache.shared.smallUIImage(sr, cacheDir: scene.img_cache) {
+                        Image(uiImage: realIcon).interpolation(.none).resizable().frame(width: bigD * 0.36, height: bigD * 0.36)
                     }
                 }
             }
+            .position(x: atkX, y: atkY)
         }
     }
 
@@ -979,77 +1123,6 @@ struct GameViewScreen: View {
         }
     }
 
-    // MARK: - Right-Side Focus + 5 Skill Slots + EXACT `real_3_kojin.png` Round Tomoe Cloud Attack (`hd/right.png` / `hd/right2.png` 50x50!)
-
-    private func skillsAndBigAttackCluster(scene: ViewerSceneModel, compact: Bool) -> some View {
-        let skillD: CGFloat = compact ? 26 : 29
-        let bigD: CGFloat = compact ? 52 : 56
-
-        return VStack(alignment: .trailing, spacing: 4) {
-            HStack(spacing: 5) {
-                if !scene.waypoints.isEmpty {
-                    NsoCloudButton(title: "Qua Map", selected: false, textColor: .cyan, fontSize: 9.5, height: 22) {
-                        bridge.viewerControl("waypoint")
-                    }
-                }
-                if !scene.preview {
-                    Button {
-                        isFocusPressed = true
-                        bridge.viewerControl("focus")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { isFocusPressed = false }
-                    } label: {
-                        nsoRoundHudIcon(iconName: "focus", badge: nil, pressed: isFocusPressed, size: compact ? 30 : 33, dark: scene.gdl)
-                    }
-                }
-            }
-
-            HStack(alignment: .bottom, spacing: compact ? 2.5 : 4) {
-                if !scene.preview || !scene.skills.isEmpty {
-                    ForEach(0..<5, id: \.self) { idx in
-                        Button {
-                            bridge.viewerControl("skill", arg: Int32(idx))
-                        } label: {
-                            ZStack {
-                                if let slot = NsoAssetCache.shared.uiImage(subdir: "hd", name: "skill", dark: scene.gdl) {
-                                    Image(uiImage: slot).interpolation(.none).resizable().frame(width: skillD, height: skillD)
-                                }
-                                if idx < scene.skills.count, let sr = scene.skills[idx].icon,
-                                   let realIcon = NsoAssetCache.shared.smallUIImage(sr, cacheDir: scene.img_cache) {
-                                    Image(uiImage: realIcon).interpolation(.none).resizable().frame(width: skillD - 8, height: skillD - 8)
-                                } else if let fallback = NsoAssetCache.shared.cropUIImage(subdir: "img", sheet: "Big4", rect: skillIconRects[idx], cacheKey: "sk_\(idx)") {
-                                    Image(uiImage: fallback).interpolation(.none).resizable().frame(width: skillD - 8, height: skillD - 8)
-                                }
-                            }
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 3)
-                                    .stroke(scene.me.sel_skill == idx ? Color.red : Color.clear, lineWidth: 1.5)
-                            )
-                        }
-                    }
-                }
-
-                // EXACT `real_3_kojin.png` & `real_4_orochi.png` Round Golden Tomoe Cloud Attack Button (`hd/right.png` 50x50 <-> `hd/right2.png` 50x50)!
-                Button {
-                    isAttackPressed = true
-                    bridge.viewerControl("skill", arg: Int32(scene.me.sel_skill))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { isAttackPressed = false }
-                } label: {
-                    ZStack {
-                        let bName = isAttackPressed ? "right2" : "right"
-                        if let big = NsoAssetCache.shared.uiImage(subdir: "hd", name: bName, dark: scene.gdl) {
-                            Image(uiImage: big).interpolation(.none).resizable().frame(width: bigD, height: bigD)
-                        }
-                        let sIdx = abs(scene.me.sel_skill) % 5
-                        if sIdx < scene.skills.count, let sr = scene.skills[sIdx].icon,
-                           let realIcon = NsoAssetCache.shared.smallUIImage(sr, cacheDir: scene.img_cache) {
-                            Image(uiImage: realIcon).interpolation(.none).resizable().frame(width: bigD * 0.36, height: bigD * 0.36)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     private func nsoRoundHudIcon(iconName: String, badge: String?, pressed: Bool, size: CGFloat, dark: Bool = false) -> some View {
         ZStack {
             if let btn = NsoAssetCache.shared.uiImage(subdir: "hd", name: pressed ? "button2" : "button", dark: dark) {
@@ -1059,182 +1132,14 @@ struct GameViewScreen: View {
                 Image(uiImage: ic).interpolation(.none).resizable().frame(width: size * 0.58, height: size * 0.58)
             }
             if let b = badge {
-                Text(b)
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white)
+                NsoPixelText(text: b, font: .numberWhite, outline: nil, scale: 0.9)
                     .padding(.horizontal, 2)
-                    .background(Color.black.opacity(0.75))
+                    .background(Color.black.opacity(0.65))
                     .cornerRadius(2)
                     .offset(x: size * 0.24, y: size * 0.28)
             }
         }
         .frame(width: size, height: size)
-    }
-
-    // MARK: - Exact `audit_zmod_page_0.png` & `audit_zmod_page_1.png` In-Game `ZModForm` Modal
-
-    private func inGameZModModal(scene: ViewerSceneModel, isPortrait: Bool) -> some View {
-        let gridCols = [GridItem(.adaptive(minimum: 62), spacing: 8)]
-        return NsoWoodPanel(titleBadge: menuSubTab == 0 ? "Menu Chức Năng" : "VTninjaPro", contentPadding: 9) {
-            VStack(spacing: 6) {
-                // Exact `audit_zmod_page_0.png` Cloud Tabs (`Menu | Train | Hiển thị`)
-                HStack(spacing: 4) {
-                    NsoCloudButton(title: "Menu", selected: menuSubTab == 0, fontSize: 10.5, height: 24, expand: true) {
-                        menuSubTab = 0
-                    }
-                    NsoCloudButton(title: "Train", selected: menuSubTab == 1, fontSize: 10.5, height: 24, expand: true) {
-                        menuSubTab = 1
-                    }
-                    NsoCloudButton(title: "Hiển thị", selected: menuSubTab == 2, fontSize: 10.5, height: 24, expand: true) {
-                        menuSubTab = 2
-                    }
-                }
-
-                if menuSubTab == 0 {
-                    // Exact `audit_zmod_page_0.png` 4-Column `hd/btnlBig0.png` Glowing Amber-Cloud Tile Grid!
-                    LazyVGrid(columns: gridCols, spacing: 8) {
-                        NsoBigCloudTile(title: "Train", selected: scene.auto, size: 62) {
-                            menuSubTab = 1
-                        }
-                        NsoBigCloudTile(title: "Hành\ntrang", selected: false, size: 62) {
-                            showGameMenu = false
-                            showBagSheet = true
-                        }
-                        NsoBigCloudTile(title: scene.preview ? "161\nMap" : "Đổi\nkhu", selected: false, size: 62) {
-                            showGameMenu = false
-                            if scene.preview {
-                                previewMapId = scene.map_id
-                                showPreviewMapPicker = true
-                            } else {
-                                bridge.viewerControl("zones")
-                                showZoneSheet = true
-                            }
-                        }
-                        NsoBigCloudTile(title: "Hiển\nthị", selected: false, size: 62) {
-                            menuSubTab = 2
-                        }
-                        NsoBigCloudTile(title: "GDL\n\(scene.gdl ? "Bật" : "Tắt")", selected: scene.gdl, size: 62) {
-                            bridge.viewerControl("toggle_gdl")
-                        }
-                        NsoBigCloudTile(title: isPortrait ? "Xoay\nNgang" : "Xoay\nDọc", selected: false, size: 62) {
-                            showGameMenu = false
-                            NsoOrientationHelper.setLandscape(isPortrait)
-                        }
-                        NsoBigCloudTile(title: "Đền\nOrochi", selected: scene.map_id == 58, size: 62) {
-                            showGameMenu = false
-                            bridge.enterMapPreview(mapId: 58)
-                        }
-                        NsoBigCloudTile(title: "Về\nQLTK", selected: false, size: 62) {
-                            showGameMenu = false
-                            bridge.closeViewer()
-                        }
-                    }
-                    .padding(8)
-                    .background(Color(red: 0x48 / 255.0, green: 0x1E / 255.0, blue: 0x04 / 255.0))
-                    .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
-                } else if menuSubTab == 1 && !scene.preview {
-                    NsoSectionHeader(title: "MAP VÀ KHU ĐÁNH - \(scene.me.name.isEmpty ? scene.user : scene.me.name)")
-                    inGameFlagSwitchRow("Tự tàn sát quái (ZTrainSetup)", bit: 0, flags: scene.cfg_flags)
-                    inGameFlagSwitchRow("Tự bơm bình HP / MP", bit: 1, flags: scene.cfg_flags)
-                    inGameFlagSwitchRow("Goback quay lại khi tử nạn", bit: 2, flags: scene.cfg_flags)
-                    inGameFlagSwitchRow("Tự nhặt vật phẩm rơi", bit: 3, flags: scene.cfg_flags)
-                    inGameFlagSwitchRow("Quạt tự Buff nhóm", bit: 6, flags: scene.cfg_flags)
-                    inGameFlagSwitchRow("Hồi sinh tại chỗ", bit: 14, flags: scene.cfg_flags)
-                } else {
-                    NsoSectionHeader(title: "BẢN ĐỒ - HÀNH TRANG - GIAO DIỆN")
-                    NsoEntryRow {
-                        NsoOutlinedLabel(text: "Bản đồ hiện tại: \(scene.map_name) [\(scene.map_id)]", size: 11.5, color: .white)
-                        Spacer()
-                        NsoCloudButton(title: scene.preview ? "161 Map >" : "Khu \(scene.zone_id) >", fontSize: 10.5, height: 23) {
-                            showGameMenu = false
-                            if scene.preview {
-                                previewMapId = scene.map_id
-                                showPreviewMapPicker = true
-                            } else {
-                                bridge.viewerControl("zones")
-                                showZoneSheet = true
-                            }
-                        }
-                    }
-                    NsoEntryRow {
-                        NsoAmberSwitch(isOn: $showVtHud)
-                        NsoOutlinedLabel(text: "Hiện thông số vàng VTStatusHud", size: 11.5, color: .white)
-                        Spacer()
-                    }
-                    NsoEntryRow {
-                        NsoAmberSwitch(isOn: Binding(
-                            get: { scene.gdl },
-                            set: { _ in bridge.viewerControl("toggle_gdl") }
-                        ))
-                        NsoOutlinedLabel(text: "Chế độ Tối giảm dung lượng (GDL)", size: 11.5, color: .white)
-                        Spacer()
-                    }
-                    NsoEntryRow {
-                        let zName = zoomMode == 0 ? "Xa" : (zoomMode == 1 ? "Chuẩn 420x320" : "Gần")
-                        NsoOutlinedLabel(text: "Góc nhìn Camera: \(zName)", size: 11.5, color: .white)
-                        Spacer()
-                        NsoCloudButton(title: "Đổi", fontSize: 10.5, height: 23) {
-                            zoomMode = (zoomMode + 1) % 3
-                        }
-                    }
-                    NsoEntryRow {
-                        NsoOutlinedLabel(text: "Hướng màn hình", size: 11.5, color: .white)
-                        Spacer()
-                        NsoCloudButton(title: isPortrait ? "Xoay Ngang 420x320" : "Xoay Dọc", selected: true, fontSize: 10.5, height: 23) {
-                            showGameMenu = false
-                            NsoOrientationHelper.setLandscape(isPortrait)
-                        }
-                    }
-                }
-
-                // Exact `ZModForm` 2-Button Cloud Footer (`Bật/Tắt Train` | `Đóng`)
-                HStack(spacing: 6) {
-                    if scene.preview {
-                        if scene.account_id == UInt32.max {
-                            NsoCloudButton(title: "Chọn 161 Map", selected: true, fontSize: 11.5, height: 28, expand: true) {
-                                showGameMenu = false
-                                previewMapId = scene.map_id
-                                showPreviewMapPicker = true
-                            }
-                        } else {
-                            NsoCloudButton(title: "Vào Online Thật", selected: true, fontSize: 11.5, height: 28, expand: true) {
-                                showGameMenu = false
-                                bridge.viewerControl("exit_preview")
-                                bridge.startAccount(scene.account_id)
-                            }
-                        }
-                    } else {
-                        NsoCloudButton(
-                            title: scene.auto ? "Tắt Train" : "Bật Train",
-                            selected: !scene.auto,
-                            fontSize: 11.5,
-                            height: 28,
-                            expand: true
-                        ) {
-                            bridge.toggleAuto(scene.account_id)
-                            bridge.refreshViewer()
-                        }
-                    }
-                    NsoCloudButton(title: "Đóng", selected: false, fontSize: 11.5, height: 28, expand: true) {
-                        showGameMenu = false
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: 345)
-        .padding(.horizontal, 12)
-    }
-
-    private func inGameFlagSwitchRow(_ label: String, bit: Int32, flags: UInt32) -> some View {
-        let isOn = (flags & (UInt32(1) << UInt32(bit))) != 0
-        return NsoEntryRow {
-            NsoAmberSwitch(isOn: Binding(
-                get: { isOn },
-                set: { _ in bridge.viewerControl("toggle_flag", arg: bit) }
-            ))
-            NsoOutlinedLabel(text: label, size: 11.5, color: .white)
-            Spacer()
-        }
     }
 
     // MARK: - Authentic NSO Adaptive Camera & 60 FPS Velocity Smoothing
@@ -1448,16 +1353,86 @@ struct GameViewScreen: View {
                 dark: scene.gdl
             )
 
-            // Skill Effects & Authentic Bitmap Floating Damage
+            // Real Multi-Frame Skill Effects (`nj_effect` SmallImages OR bundled `effectdata/<1..18>/*.png` + `eff/g*.png`!)
+            let effFolders = ["1", "4", "8", "12", "16"]
+            let glowNames = ["g10", "g6", "g9", "g15", "g99"]
             for fx in scene.effects {
-                let fi = abs(fx.kind) % fxRects.count
-                let r = fxRects[fi]
-                if let im = cache.crop(subdir: "img", sheet: "Big3", rect: r, cacheKey: "fx_\(fi)") {
-                    world.opacity = min(1.0, Double(fx.life) / 6.0)
-                    world.draw(im, in: CGRect(x: CGFloat(fx.x) - camX - r.width * 0.55, y: CGFloat(fx.y) - camY - r.height * 0.55, width: r.width * 1.1, height: r.height * 1.1))
+                let fxX = CGFloat(fx.x) - camX
+                let fxY = CGFloat(fx.y) - camY
+                let fxFlip = (fx.dir ?? 1) < 0
+                let fxAge = fx.age ?? 0
+                if let sr = fx.img, let (im, sz) = cache.smallImageWithSize(sr, cacheDir: scene.img_cache, now: now) {
+                    let w = max(12, sz.width)
+                    let h = max(12, sz.height)
+                    let dx = fxFlip ? (fxX - CGFloat(sr.dx) - w) : (fxX + CGFloat(sr.dx))
+                    let dy = fxY + CGFloat(sr.dy)
+                    world.opacity = min(1.0, Double(fx.life) / 4.0)
+                    drawFlipped(&world, image: im, rect: CGRect(x: dx, y: dy, width: w, height: h), flip: fxFlip)
+                    world.opacity = 1.0
+                } else {
+                    let ki = abs(fx.kind) % effFolders.count
+                    let fNum = (fxAge / 2) % 4
+                    let folder = effFolders[ki]
+                    world.opacity = min(1.0, Double(fx.life) / 4.5)
+                    if let glowUi = cache.uiImage(subdir: "eff", name: glowNames[ki]),
+                       let glowIm = cache.swiftImage(subdir: "eff", name: glowNames[ki]) {
+                        let gw = min(46, max(20, glowUi.size.width))
+                        let gh = min(46, max(20, glowUi.size.height))
+                        world.draw(glowIm, in: CGRect(x: fxX - gw * 0.5, y: fxY - gh * 0.5, width: gw, height: gh))
+                    }
+                    if let edUi = cache.uiImage(subdir: "effectdata/\(folder)", name: "\(fNum)"),
+                       let edIm = cache.swiftImage(subdir: "effectdata/\(folder)", name: "\(fNum)") {
+                        let ew = min(56, max(22, edUi.size.width))
+                        let eh = min(56, max(22, edUi.size.height))
+                        drawFlipped(&world, image: edIm, rect: CGRect(x: fxX - ew * 0.5, y: fxY - eh * 0.5, width: ew, height: eh), flip: fxFlip)
+                    } else {
+                        let r = fxRects[ki]
+                        if let im = cache.crop(subdir: "img", sheet: "Big3", rect: r, cacheKey: "fx_\(ki)") {
+                            drawFlipped(&world, image: im, rect: CGRect(x: fxX - r.width * 0.55, y: fxY - r.height * 0.55, width: r.width * 1.1, height: r.height * 1.1), flip: fxFlip)
+                        }
+                    }
                     world.opacity = 1.0
                 }
             }
+
+            // Real Flying Skill Projectiles (`nj_arrow` SmallImages OR elemental Kunai/Shuriken/Fire/Ice/Wind with exact flight angle!)
+            for pr in (scene.projectiles ?? []) {
+                let px = CGFloat(pr.x) - camX
+                let py = CGFloat(pr.y) - camY
+                let vx = Double(pr.tx - pr.x)
+                let vy = Double(pr.ty - pr.y)
+                let angleRad = atan2(vy, vx)
+                let trailDx = CGFloat(cos(angleRad) * 14.0)
+                let trailDy = CGFloat(sin(angleRad) * 14.0)
+
+                // Subtle motion trail behind flying projectile
+                let trailCol: Color = pr.kind == 1 ? .cyan : (pr.kind == 2 ? .orange : (pr.kind == 3 ? .green : .yellow))
+                var streak = Path()
+                streak.move(to: CGPoint(x: px - trailDx, y: py - trailDy))
+                streak.addLine(to: CGPoint(x: px, y: py))
+                world.stroke(streak, with: .color(trailCol.opacity(0.65)), lineWidth: 2.5)
+
+                world.drawLayer { (pCtx: inout GraphicsContext) in
+                    pCtx.translateBy(x: px, y: py)
+                    pCtx.rotate(by: .radians(angleRad))
+                    if let sr = pr.img, let (im, sz) = cache.smallImageWithSize(sr, cacheDir: scene.img_cache, now: now) {
+                        let w = max(12, sz.width)
+                        let h = max(12, sz.height)
+                        pCtx.draw(im, in: CGRect(x: -w * 0.5, y: -h * 0.5, width: w, height: h))
+                    } else if pr.kind == 0, let kunai = cache.swiftImage(subdir: "u", name: "wpt1") {
+                        pCtx.rotate(by: .degrees(45))
+                        pCtx.draw(kunai, in: CGRect(x: -10, y: -9, width: 20, height: 18))
+                    } else if pr.kind == 2, let fire = cache.crop(subdir: "hd", sheet: "lua", rect: CGRect(x: 0, y: (pr.age % 5) * 20, width: 20, height: 20), cacheKey: "pr_lua_\(pr.age % 5)") {
+                        pCtx.draw(fire, in: CGRect(x: -11, y: -11, width: 22, height: 22))
+                    } else {
+                        let fIdx = pr.age % 3
+                        if let shuriken = cache.crop(subdir: "u", sheet: "f", rect: CGRect(x: 0, y: fIdx * 16, width: 16, height: 16), cacheKey: "uf_\(fIdx)") {
+                            pCtx.draw(shuriken, in: CGRect(x: -9, y: -9, width: 18, height: 18))
+                        }
+                    }
+                }
+            }
+
             let numSet = CharacterSet(charactersIn: " 0123456789+-")
             for ft in scene.floats {
                 let fx = CGFloat(ft.x) - camX
@@ -1505,40 +1480,7 @@ struct GameViewScreen: View {
             NsoBitmapFont.numberWhite.draw(context: &context, text: "\(scene.me.mp)", x: hudX + 79, y: ty + 23, anchor: 2, scale: 0.84)
         }
 
-        // 4. EXACT `real_3_kojin.png` Left-Middle 7-Line Yellow `VTStatusHud` rendered with `tahoma_7_yellow` + `tahoma_7` pixel font!
-        if showVtHud {
-            let vy = isPortrait ? (hudY + 66) : (hudY + 58)
-            let vx = hudX + 4
-            let taCount = scene.mobs.filter { $0.hp > 0 && $0.lvl_boss == 1 }.count
-            let tlCount = scene.mobs.filter { $0.hp > 0 && ($0.lvl_boss >= 2 || $0.is_boss) }.count
-            let aliveMobs = scene.mobs.filter { $0.hp > 0 }.count
-            let tsOn = (scene.cfg_flags & 1) != 0 ? "Bật" : "Tắt"
-            let nhOn = (scene.cfg_flags & 8) != 0 ? "Bật" : "Tắt"
-            let hsOn = (scene.cfg_flags & (1 << 14)) != 0 ? "Bật" : "Tắt"
-            let buffOn = (scene.cfg_flags & (1 << 6)) != 0 ? "Bật" : "Tắt"
-            let hpPct = Int(Double(scene.me.hp) * 100.0 / Double(max(1, scene.me.max_hp)))
-            let lines: [String] = [
-                "Attack chuẩn - Cắt: 0ms - Trễ: \(max(0, scene.ping))ms",
-                "Map: \(scene.map_name) [\(scene.map_id)] - Khu: \(scene.zone_id)",
-                "Lọc đồ: \(nhOn) - HS Lượng: \(hsOn) - Tàn sát: \(tsOn)",
-                "Quái/TA/TL: \(aliveMobs)/\(taCount)/\(tlCount) - Auto: \(scene.auto ? "Bật" : "Tắt") - Buff: \(buffOn)",
-                "HP: \(scene.me.hp)/\(scene.me.max_hp) (\(hpPct)%) - Lv.\(scene.me.lv)",
-                "Hành trang: \(scene.bag.count) ô - Yên: \(scene.me.yen) - Xu: \(scene.me.xu)"
-            ]
-            for (li, ln) in lines.enumerated() {
-                NsoBitmapFont.tahoma7Yellow.draw(
-                    context: &context,
-                    text: ln,
-                    x: vx,
-                    y: vy + CGFloat(li) * 11.5,
-                    anchor: 0,
-                    outline: .tahoma7Black,
-                    scale: 0.94
-                )
-            }
-        }
-
-        // 5. EXACT `real_3_kojin.png` Top-Right `hd/mapborder.png` Minimap with `tahoma_7_yellow` `ID map / Khu / XY`!
+        // 4. Clean Top-Right `hd/mapborder.png` Minimap with `ID map / Khu / XY` (zero yellow auto-HUD clutter!)
         if let mapBorder = cache.swiftImage(subdir: "hd", name: "mapborder", dark: scene.gdl), let cmap = compiledMap {
             let boxW: CGFloat = 78
             let boxH: CGFloat = 52
@@ -1637,6 +1579,8 @@ struct GameViewScreen: View {
         let hasRealLeg  = parts?.l != nil && cache.smallImageWithSize(parts!.l!, cacheDir: cacheDir, now: now) != nil
         let hasRealBody = parts?.b != nil && cache.smallImageWithSize(parts!.b!, cacheDir: cacheDir, now: now) != nil
         let hasRealHead = parts?.h != nil && cache.smallImageWithSize(parts!.h!, cacheDir: cacheDir, now: now) != nil
+        // During exact `Class_ev.ed[8..11]` ninja somersault, `parts.b` & `parts.l` are intentionally nil (head ball only).
+        let isRealSomersaultBall = hasRealHead && parts?.b == nil && parts?.l == nil
 
         let lI = abs(fallbackLeg) % legRects.count
         let bI = abs(fallbackBody) % bodyRects.count
@@ -1645,13 +1589,13 @@ struct GameViewScreen: View {
 
         if hasRealLeg {
             drawPartRect(&context, sr: parts?.l, cacheDir: cacheDir, x: x, footY: footY, bob: 0, flip: flip, now: now)
-        } else if let leg = cache.crop(subdir: "img", sheet: "Big3", rect: lR, cacheKey: "leg_\(lI)") {
+        } else if !isRealSomersaultBall, let leg = cache.crop(subdir: "img", sheet: "Big3", rect: lR, cacheKey: "leg_\(lI)") {
             drawFlipped(&context, image: leg, rect: CGRect(x: x - lR.width / 2, y: footY - lR.height, width: lR.width, height: lR.height), flip: flip)
         }
 
         if hasRealBody {
             drawPartRect(&context, sr: parts?.b, cacheDir: cacheDir, x: x, footY: footY, bob: bob * 0.4, flip: flip, now: now)
-        } else if let body = cache.crop(subdir: "img", sheet: "Big3", rect: bR, cacheKey: "body_\(bI)") {
+        } else if !isRealSomersaultBall, let body = cache.crop(subdir: "img", sheet: "Big3", rect: bR, cacheKey: "body_\(bI)") {
             drawFlipped(&context, image: body, rect: CGRect(x: x - bR.width / 2, y: footY - lR.height - bR.height + 4 + bob, width: bR.width, height: bR.height), flip: flip)
         }
 
@@ -1700,6 +1644,9 @@ struct GameViewScreen: View {
         isTarget: Bool
     ) {
         let cache = NsoAssetCache.shared
+        let isHit = mob.hit ?? false
+        let hitJitter: CGFloat = isHit ? (Int(now * 40.0) % 2 == 0 ? -3.0 : 3.0) : 0.0
+        let drawX = x + hitJitter
         let bounce = CGFloat(sin(now * 4.5 + Double(mob.id)) * 1.2)
         let animFrame = Int(now * 6.0 + Double(mob.id)) % 4
 
@@ -1710,10 +1657,10 @@ struct GameViewScreen: View {
         if let subRects = mob.f, !subRects.isEmpty {
             var minDrawY = footY
             var anyDrawn = false
-            context.fill(Path(ellipseIn: CGRect(x: x - 14, y: footY - 4, width: 28, height: 6)), with: .color(Color.black.opacity(0.4)))
+            context.fill(Path(ellipseIn: CGRect(x: drawX - 14, y: footY - 4, width: 28, height: 6)), with: .color(Color.black.opacity(0.4)))
             for sr in subRects {
                 if let partIm = cache.mobAtlasPart(tid: mob.tid, rect: sr, mobCacheDir: mobCacheDir, now: now) {
-                    let dx = x + CGFloat(sr.dx)
+                    let dx = drawX + CGFloat(sr.dx)
                     let dy = footY + CGFloat(sr.dy) - 1 + bounce
                     context.draw(partIm, in: CGRect(x: dx, y: dy, width: CGFloat(sr.w), height: CGFloat(sr.h)))
                     if dy < minDrawY { minDrawY = dy }
@@ -1730,8 +1677,8 @@ struct GameViewScreen: View {
         if !drewReal, let (mobIm, mobSz) = cache.mobFrame(tid: mob.tid, frame: animFrame, mobCacheDir: mobCacheDir, now: now) {
             let mw = max(18, min(96, mobSz.width))
             let mh = max(18, min(96, mobSz.height))
-            context.fill(Path(ellipseIn: CGRect(x: x - mw * 0.38, y: footY - 4, width: mw * 0.76, height: 6)), with: .color(Color.black.opacity(0.4)))
-            context.draw(mobIm, in: CGRect(x: x - mw * 0.5, y: footY - mh + bounce, width: mw, height: mh))
+            context.fill(Path(ellipseIn: CGRect(x: drawX - mw * 0.38, y: footY - 4, width: mw * 0.76, height: 6)), with: .color(Color.black.opacity(0.4)))
+            context.draw(mobIm, in: CGRect(x: drawX - mw * 0.5, y: footY - mh + bounce, width: mw, height: mh))
             topY = footY - mh - 4
             drewReal = true
         }
@@ -1739,20 +1686,20 @@ struct GameViewScreen: View {
         // 3. Offline / pre-download fallback sprite (`del/9.png` & `del/5.png`)
         if !drewReal {
             let scale: CGFloat = mob.is_boss ? 0.92 : 0.58
-            context.fill(Path(ellipseIn: CGRect(x: x - 18 * scale, y: footY - 5, width: 36 * scale, height: 7 * scale)), with: .color(Color.black.opacity(0.4)))
+            context.fill(Path(ellipseIn: CGRect(x: drawX - 18 * scale, y: footY - 5, width: 36 * scale, height: 7 * scale)), with: .color(Color.black.opacity(0.4)))
             if mob.tid % 2 == 0 {
                 let tIdx = Int(now * 6.0) % del9Tails.count
                 let tR = del9Tails[tIdx]
                 let bR = CGRect(x: 135, y: 81, width: 28, height: 20)
                 let hR = CGRect(x: 103, y: 54, width: 29, height: 28)
                 if let tail = cache.crop(subdir: "del", sheet: "9", rect: tR, cacheKey: "d9t_\(tIdx)") {
-                    context.draw(tail, in: CGRect(x: x + 2 * scale, y: footY - (tR.height + 6) * scale + bounce, width: tR.width * scale, height: tR.height * scale))
+                    context.draw(tail, in: CGRect(x: drawX + 2 * scale, y: footY - (tR.height + 6) * scale + bounce, width: tR.width * scale, height: tR.height * scale))
                 }
                 if let body = cache.crop(subdir: "del", sheet: "9", rect: bR, cacheKey: "d9b") {
-                    context.draw(body, in: CGRect(x: x - 16 * scale, y: footY - bR.height * scale + bounce, width: bR.width * scale, height: bR.height * scale))
+                    context.draw(body, in: CGRect(x: drawX - 16 * scale, y: footY - bR.height * scale + bounce, width: bR.width * scale, height: bR.height * scale))
                 }
                 if let head = cache.crop(subdir: "del", sheet: "9", rect: hR, cacheKey: "d9hi") {
-                    context.draw(head, in: CGRect(x: x - 34 * scale, y: footY - (bR.height + hR.height - 12) * scale + bounce, width: hR.width * scale, height: hR.height * scale))
+                    context.draw(head, in: CGRect(x: drawX - 34 * scale, y: footY - (bR.height + hR.height - 12) * scale + bounce, width: hR.width * scale, height: hR.height * scale))
                 }
             } else {
                 let tIdx = Int(now * 6.0) % del5Tails.count
@@ -1760,16 +1707,24 @@ struct GameViewScreen: View {
                 let bR = CGRect(x: 99, y: 0, width: 42, height: 37)
                 let hR = CGRect(x: 85, y: 78, width: 28, height: 26)
                 if let tail = cache.crop(subdir: "del", sheet: "5", rect: tR, cacheKey: "d5t_\(tIdx)") {
-                    context.draw(tail, in: CGRect(x: x + 10 * scale, y: footY - (tR.height + 8) * scale + bounce, width: tR.width * scale, height: tR.height * scale))
+                    context.draw(tail, in: CGRect(x: drawX + 10 * scale, y: footY - (tR.height + 8) * scale + bounce, width: tR.width * scale, height: tR.height * scale))
                 }
                 if let body = cache.crop(subdir: "del", sheet: "5", rect: bR, cacheKey: "d5b") {
-                    context.draw(body, in: CGRect(x: x - 20 * scale, y: footY - bR.height * scale + bounce, width: bR.width * scale, height: bR.height * scale))
+                    context.draw(body, in: CGRect(x: drawX - 20 * scale, y: footY - bR.height * scale + bounce, width: bR.width * scale, height: bR.height * scale))
                 }
                 if let head = cache.crop(subdir: "del", sheet: "5", rect: hR, cacheKey: "d5hi") {
-                    context.draw(head, in: CGRect(x: x - 36 * scale, y: footY - (bR.height + 6) * scale + bounce, width: hR.width * scale, height: hR.height * scale))
+                    context.draw(head, in: CGRect(x: drawX - 36 * scale, y: footY - (bR.height + 6) * scale + bounce, width: hR.width * scale, height: hR.height * scale))
                 }
             }
             topY = footY - 50 * scale
+        }
+
+        // Authentic hit spark (`e/sp0..2.png`) when mob takes damage!
+        if isHit {
+            let spIdx = Int(now * 18.0) % 3
+            if let spark = cache.swiftImage(subdir: "e", name: "sp\(spIdx)") {
+                context.draw(spark, in: CGRect(x: drawX - 16, y: footY - 36, width: 32, height: 32))
+            }
         }
 
         // Exact `Class_ci.java:1082`: ONLY draw Name + HP Bar on Targeted Mob (`isTarget`) or Tinh Anh / Thủ Lĩnh / Boss!

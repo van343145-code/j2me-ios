@@ -244,9 +244,9 @@ struct SettingsScreen: View {
 
                 NsoSectionHeader(title: "Thông tin bản dựng")
                 NsoEntryRow {
-                    NsoOutlinedLabel(text: "NSOVTIDOL QLTK v1.6.0 (Build 9)", size: 11, color: NsoPalette.goldTitle)
+                    NsoOutlinedLabel(text: "NSOVTIDOL QLTK v1.7.0 (Build 10)", size: 11, color: NsoPalette.goldTitle)
                     Spacer()
-                    Text("519 Asset Gốc - 161 Map")
+                    Text("Exact Class_eu HUD + SkillPaint FX")
                         .font(.system(size: 10))
                         .foregroundColor(NsoPalette.creamText)
                 }

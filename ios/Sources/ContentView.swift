@@ -33,7 +33,7 @@ struct ContentView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 NsoPixelText(
-                                    text: "(Lite) NSOVTIDOL v1.6.0",
+                                    text: "(Lite) NSOVTIDOL v1.7.0",
                                     font: .tahoma7White,
                                     outline: .tahoma7Black,
                                     scale: 1.05

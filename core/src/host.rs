@@ -53,44 +53,72 @@ fn push_small_rect_json(o: &mut String, rect: Option<SmallImgRect>, img_id: i16,
     }
 }
 
-/// Exact Class_kd.ea (CharInfo) frame table from NSOVTIDOL Java source!
+/// Exact ALL 30 `Class_ev.ed[0..29]` (CharInfo) frames dumped directly from live `NSOVTIDOL-v1.0.18.jar`!
 /// Each entry: [(slot, ox, oy); 4] for [Head, Leg, Body, Weapon].
-/// Draw coords (Class_ln.java): dir=1 -> (x + ox + dx, footY - oy + dy); dir=-1 -> (x - ox - dx - w, footY - oy + dy).
-const CHAR_INFO_FRAMES: [[(usize, i16, i16); 4]; 10] = [
-    [(0, -10, 32), (1, -7, 7),  (1, -11, 15), (1, -9, 45)],  // 0: Stand 0 (ea[0])
-    [(0, -10, 33), (1, -7, 7),  (1, -11, 16), (1, -9, 46)],  // 1: Stand 1 (ea[1])
-    [(1, -10, 33), (2, -10, 11),(2, -9, 16),  (1, -12, 49)], // 2: Run 0 (ea[2])
-    [(1, -10, 32), (3, -11, 9), (3, -11, 16), (1, -13, 47)], // 3: Run 1 (ea[3])
-    [(1, -10, 34), (4, -9, 9),  (4, -8, 16),  (1, -12, 47)], // 4: Run 2 (ea[4])
-    [(1, -10, 34), (5, -11, 11),(5, -10, 17), (1, -13, 49)], // 5: Run 3 (ea[5])
-    [(1, -10, 33), (6, -9, 9),  (6, -8, 16),  (1, -12, 47)], // 6: Run 4 (ea[6])
-    [(0, -9, 36),  (7, -5, 15), (7, -10, 21), (1, -8, 49)],  // 7: Jump (ea[7])
-    [(0, -9, 35),  (8, -4, 13), (8, -14, 27), (1, -9, 49)],  // 8: Fall (ea[12])
-    [(0, -9, 31),  (9, -11, 8), (10, -10, 17),(0, 0, 0)],    // 9: Attack (ea[13])
+/// 0..1=Stand, 2..6=Run, 7=Jump, 8..11=KhinhCong Somersault, 12=Fall, 13..20=Ground Attack, 21=Injured/Dead, 22..29=Air Attack!
+const CHAR_INFO_FRAMES: [[(usize, i16, i16); 4]; 30] = [
+    [(0, -10, 32), (1, -7, 7),   (1, -11, 15), (1, -9, 45)],  // 0: Stand 0
+    [(0, -10, 33), (1, -7, 7),   (1, -11, 16), (1, -9, 46)],  // 1: Stand 1
+    [(1, -10, 33), (2, -10, 11), (2, -9, 16),  (1, -12, 49)], // 2: Run 0
+    [(1, -10, 32), (3, -11, 9),  (3, -11, 16), (1, -13, 47)], // 3: Run 1
+    [(1, -10, 34), (4, -9, 9),   (4, -8, 16),  (1, -12, 47)], // 4: Run 2
+    [(1, -10, 34), (5, -11, 11), (5, -10, 17), (1, -13, 49)], // 5: Run 3
+    [(1, -10, 33), (6, -9, 9),   (6, -8, 16),  (1, -12, 47)], // 6: Run 4
+    [(0, -9, 36),  (7, -5, 15),  (7, -10, 21), (1, -8, 49)],  // 7: Jump
+    [(4, -13, 26), (0, 0, 0),    (0, 0, 0),    (0, 0, 0)],    // 8: Somersault 0
+    [(5, -13, 25), (0, 0, 0),    (0, 0, 0),    (0, 0, 0)],    // 9: Somersault 1
+    [(6, -12, 26), (0, 0, 0),    (0, 0, 0),    (0, 0, 0)],    // 10: Somersault 2
+    [(7, -13, 25), (0, 0, 0),    (0, 0, 0),    (0, 0, 0)],    // 11: Somersault 3
+    [(0, -9, 35),  (8, -4, 13),  (8, -14, 27), (1, -9, 49)],  // 12: Fall
+    [(0, -9, 31),  (9, -11, 8),  (10, -10, 17),(0, 0, 0)],    // 13: Attack 0
+    [(2, -7, 33),  (9, -11, 8),  (11, -8, 15), (0, 0, 0)],    // 14: Attack 1
+    [(2, -8, 32),  (9, -11, 8),  (12, -8, 14), (0, 0, 0)],    // 15: Attack 2
+    [(2, -7, 32),  (9, -11, 8),  (13, -12, 15),(0, 0, 0)],    // 16: Attack 3
+    [(0, -11, 31), (9, -11, 8),  (14, -15, 18),(0, 0, 0)],    // 17: Attack 4
+    [(2, -9, 32),  (9, -11, 8),  (15, -13, 19),(0, 0, 0)],    // 18: Attack 5
+    [(2, -9, 31),  (9, -11, 8),  (16, -7, 22), (0, 0, 0)],    // 19: Attack 6
+    [(2, -9, 32),  (9, -11, 8),  (17, -11, 18),(0, 0, 0)],    // 20: Attack 7
+    [(3, -12, 34), (8, -4, 13),  (8, -15, 25), (1, -10, 46)], // 21: Injured / Dead
+    [(0, -9, 32),  (8, -4, 9),   (10, -10, 18),(0, 0, 0)],    // 22: Air Attack 0
+    [(2, -7, 34),  (8, -4, 9),   (11, -8, 16), (0, 0, 0)],    // 23: Air Attack 1
+    [(2, -8, 33),  (8, -4, 9),   (12, -8, 15), (0, 0, 0)],    // 24: Air Attack 2
+    [(2, -7, 33),  (8, -4, 9),   (13, -12, 16),(0, 0, 0)],    // 25: Air Attack 3
+    [(0, -11, 32), (7, -5, 9),   (14, -15, 19),(0, 0, 0)],    // 26: Air Attack 4
+    [(2, -9, 33),  (7, -5, 9),   (15, -13, 20),(0, 0, 0)],    // 27: Air Attack 5
+    [(2, -9, 32),  (7, -5, 9),   (16, -7, 23), (0, 0, 0)],    // 28: Air Attack 6
+    [(2, -9, 33),  (7, -5, 9),   (17, -11, 19),(0, 0, 0)],    // 29: Air Attack 7
 ];
 
 fn push_part_set_json(o: &mut String, db: &GameDataDb, head: i16, body: i16, leg: i16, weapon: i16, cf_idx: usize) {
-    let cf = &CHAR_INFO_FRAMES[cf_idx.min(CHAR_INFO_FRAMES.len() - 1)];
+    let idx = cf_idx.min(CHAR_INFO_FRAMES.len() - 1);
+    let cf = &CHAR_INFO_FRAMES[idx];
     let (sh, h_ox, h_oy) = cf[0];
     let (sl, l_ox, l_oy) = cf[1];
     let (sb, b_ox, b_oy) = cf[2];
     let (sw, w_ox, w_oy) = cf[3];
+    let is_somersault = (8..=11).contains(&idx);
     o.push('{');
     o.push_str("\"h\":");
     if let Some((id, dx, dy, r)) = db.resolve_part_frame(head, sh) {
         push_small_rect_json(o, r, id, h_ox + dx as i16, -h_oy + dy as i16);
     } else { o.push_str("null"); }
     o.push_str(",\"b\":");
-    if let Some((id, dx, dy, r)) = db.resolve_part_frame(body, sb) {
-        push_small_rect_json(o, r, id, b_ox + dx as i16, -b_oy + dy as i16);
+    if !is_somersault {
+        if let Some((id, dx, dy, r)) = db.resolve_part_frame(body, sb) {
+            push_small_rect_json(o, r, id, b_ox + dx as i16, -b_oy + dy as i16);
+        } else { o.push_str("null"); }
     } else { o.push_str("null"); }
     o.push_str(",\"l\":");
-    if let Some((id, dx, dy, r)) = db.resolve_part_frame(leg, sl) {
-        push_small_rect_json(o, r, id, l_ox + dx as i16, -l_oy + dy as i16);
+    if !is_somersault {
+        if let Some((id, dx, dy, r)) = db.resolve_part_frame(leg, sl) {
+            push_small_rect_json(o, r, id, l_ox + dx as i16, -l_oy + dy as i16);
+        } else { o.push_str("null"); }
     } else { o.push_str("null"); }
     o.push_str(",\"w\":");
-    if let Some((id, dx, dy, r)) = db.resolve_part_frame(weapon, sw) {
-        push_small_rect_json(o, r, id, w_ox + dx as i16, -w_oy + dy as i16);
+    if !is_somersault && sw > 0 {
+        if let Some((id, dx, dy, r)) = db.resolve_part_frame(weapon, sw) {
+            push_small_rect_json(o, r, id, w_ox + dx as i16, -w_oy + dy as i16);
+        } else { o.push_str("null"); }
     } else { o.push_str("null"); }
     o.push('}');
 }
@@ -448,19 +476,52 @@ impl HostRuntime {
             w.hold_dir = 0;
             w.hp = w.max_hp.max(100);
             w.mp = w.max_mp.max(100);
+            w.active_cast = None;
+            w.projectiles.clear();
+            w.effects.clear();
+            w.float_texts.clear();
+            w.mob_hit_ticks.clear();
+
+            // Place 3 practice training dummies on real map terrain ONLY in Offline Map Preview so user can test skills, projectiles & hit FX immediately!
+            let max_px = (map.width as i32 * 24 - 96).max(96);
+            let mut preview_mobs = Vec::with_capacity(3);
+            for (idx, offset) in [110i32, 220, -130].iter().enumerate() {
+                let mx = (spawn_x + offset).clamp(72, max_px);
+                let my = map.find_street_spawn_y(mx);
+                preview_mobs.push(crate::protocol::ParsedMob {
+                    id: idx as u8,
+                    template_id: (idx as i16 % 2) + 1,
+                    hp: 12000,
+                    max_hp: 12000,
+                    level: 95 + idx as u8 * 2,
+                    x: mx,
+                    y: my,
+                    status: 5,
+                    level_boss: if idx == 1 { 1 } else { 0 },
+                    is_boss: false,
+                });
+            }
+            w.mobs = preview_mobs;
+            w.target_mob_id = Some(0);
         }
     }
 
-    /// Smoothly steps physics for offline map preview (called by Viewer 20Hz timer when previewing offline).
+    /// Smoothly steps physics & combat visuals for offline map preview (30Hz!).
     pub fn step_viewer_preview_tick(&mut self) {
         let Some(aid) = self.viewed_account_id else { return };
         let is_prev = self.viewed_world(aid).map(|w| w.is_map_preview && w.phase != SessionPhase::InGame).unwrap_or(false);
         if !is_prev { return; }
         let map_id = self.viewed_world(aid).map(|w| w.map_id).unwrap_or(10);
         let map = self.maps.get_or_default(map_id);
-        if let Some(w) = self.viewed_world_mut(aid) {
-            w.decay_visuals();
-            let _ = w.step_local_physics(&map);
+        let host_ptr = self as *mut HostRuntime;
+        // Safety: disjoint field borrows (`gamedata` immutable, `worlds`/`preview_world` mutable)
+        unsafe {
+            let db = &(*host_ptr).gamedata;
+            if let Some(w) = (*host_ptr).viewed_world_mut(aid) {
+                w.decay_visuals();
+                w.step_combat_visuals(db);
+                let _ = w.step_local_physics(&map);
+            }
         }
     }
 
@@ -548,25 +609,36 @@ impl HostRuntime {
             "skill" => {
                 let mut out_skill = None;
                 let mut target_mob = None;
-                if let Some(w) = self.viewed_world_mut(aid) {
-                    w.attack_anim_ticks = 6;
-                    if !w.skills.is_empty() {
-                        let idx = (arg.max(0) as usize) % w.skills.len();
-                        w.selected_skill_idx = idx;
-                        out_skill = Some(w.skills[idx]);
-                    } else {
-                        w.selected_skill_idx = (arg.max(0) as usize) % 5;
-                    }
-                    if w.is_map_preview {
-                        let (px, py, dir) = (w.body.x, w.body.y, w.body.dir as i32);
-                        w.effects.push(crate::world::VisualFx {
-                            kind: (w.selected_skill_idx % 5) as u8,
-                            x: px + dir * 42,
-                            y: py - 24,
-                            life: 10,
-                        });
-                    } else {
-                        target_mob = w.target_mob_id.or_else(|| w.mobs.iter().find(|m| m.hp > 0).map(|m| m.id));
+                let host_ptr = self as *mut HostRuntime;
+                unsafe {
+                    let db = &(*host_ptr).gamedata;
+                    if let Some(w) = (*host_ptr).viewed_world_mut(aid) {
+                        let skill_id: i16;
+                        if !w.skills.is_empty() {
+                            let idx = (arg.max(0) as usize) % w.skills.len();
+                            w.selected_skill_idx = idx;
+                            skill_id = w.skills[idx];
+                            out_skill = Some(skill_id);
+                        } else {
+                            w.selected_skill_idx = (arg.max(0) as usize) % 5;
+                            skill_id = -(w.selected_skill_idx as i16) - 1;
+                        }
+                        let chosen_mob = w.target_mob_id
+                            .and_then(|tid| w.mobs.iter().find(|m| m.id == tid && m.hp > 0))
+                            .or_else(|| {
+                                let (px, py) = (w.body.x, w.body.y);
+                                w.mobs.iter().filter(|m| m.hp > 0)
+                                    .min_by_key(|m| (m.x - px).abs() + (m.y - py).abs())
+                            });
+                        let (mid_opt, tpos) = if let Some(m) = chosen_mob {
+                            (Some(m.id), (m.x, m.y))
+                        } else {
+                            (None, (w.body.x + (w.body.dir as i32) * 120, w.body.y))
+                        };
+                        if !w.is_map_preview {
+                            target_mob = mid_opt;
+                        }
+                        w.trigger_skill_cast(db, skill_id, (w.selected_skill_idx % 5) as u8, mid_opt, tpos);
                     }
                 }
                 if aid != PREVIEW_ACCOUNT_ID {
@@ -769,13 +841,19 @@ impl HostRuntime {
             w.target_mob_id.map(|v| v as i32).unwrap_or(-1)
         ));
 
-        // MyChar + exact Class_kd.ea (CharInfo) PartInfo frames!
-        let cf_idx = match w.anim_state {
-            1 => 2 + ((w.move_sync_div as usize / 2) % 5), // 5-frame Run cycle (ea[2..6])
-            2 | 6 => 7, // Jump & Double-Jump (ea[7])
-            3 => 8, // Fall (ea[12])
-            4 => 9, // Attack (ea[13])
-            _ => (w.move_sync_div as usize / 12) % 2, // Stand breath (ea[0..1])
+        // MyChar + exact 30-frame `Class_ev.ed[0..29]` PartInfo frames!
+        let cf_idx = if let Some(cast) = &w.active_cast {
+            cast.cur_char_frame as usize
+        } else {
+            match w.anim_state {
+                1 => 2 + ((w.move_sync_div as usize / 2) % 5), // 5-frame Run cycle (ed[2..6])
+                2 => 7,                                        // Jump up (ed[7])
+                6 => 8 + ((w.move_sync_div as usize / 2) % 4), // 4-frame Ninja Khinh Công somersault (ed[8..11])!
+                3 => 12,                                       // Fall (ed[12])
+                4 => 13,                                       // Ground Attack (ed[13])
+                5 => 21,                                       // Dead / Injured (ed[21])
+                _ => (w.move_sync_div as usize / 12) % 2,      // Stand breath (ed[0..1])
+            }
         };
         let hp_pots: i32 = w.bag.iter().filter(|b| {
             db.item_info(b.template_id).map(|t| t.item_type == 16).unwrap_or(b.template_id >= 13 && b.template_id <= 17)
@@ -819,9 +897,10 @@ impl HostRuntime {
         for (i, m) in w.mobs.iter().enumerate() {
             if i > 0 { o.push(','); }
             let mname = db.mob_name(m.template_id);
+            let is_hit = w.mob_hit_ticks.get(&m.id).copied().unwrap_or(0) > 0;
             o.push_str(&format!(
-                "{{\"id\":{},\"tid\":{},\"name\":\"{}\",\"hp\":{},\"max_hp\":{},\"lv\":{},\"x\":{},\"y\":{},\"status\":{},\"lvl_boss\":{},\"is_boss\":{},\"f\":",
-                m.id, m.template_id, json_escape(&mname), m.hp, m.max_hp, m.level, m.x, m.y, m.status, m.level_boss, m.is_boss
+                "{{\"id\":{},\"tid\":{},\"name\":\"{}\",\"hp\":{},\"max_hp\":{},\"lv\":{},\"x\":{},\"y\":{},\"status\":{},\"lvl_boss\":{},\"is_boss\":{},\"hit\":{},\"f\":",
+                m.id, m.template_id, json_escape(&mname), m.hp, m.max_hp, m.level, m.x, m.y, m.status, m.level_boss, m.is_boss, is_hit
             ));
             if let Some(def) = db.mob_sprites.get(&m.template_id) {
                 if !def.frames.is_empty() {
@@ -881,11 +960,45 @@ impl HostRuntime {
             o.push('}');
         }
 
-        // Effects & Floats
+        // Effects (with real resolved `nj_effect` SmallImage frame rects!) & Flying Projectiles (`nj_arrow`) & Floats
         o.push_str("],\"effects\":[");
         for (i, fx) in w.effects.iter().enumerate() {
             if i > 0 { o.push(','); }
-            o.push_str(&format!("{{\"kind\":{},\"x\":{},\"y\":{},\"life\":{}}}", fx.kind, fx.x, fx.y, fx.life));
+            o.push_str(&format!(
+                "{{\"kind\":{},\"x\":{},\"y\":{},\"dir\":{},\"age\":{},\"life\":{},\"img\":",
+                fx.kind, fx.x, fx.y, fx.dir, fx.age, fx.life
+            ));
+            if let Some(ep) = db.effect_paint(fx.eff_id) {
+                if !ep.frames.is_empty() {
+                    let fidx = ((fx.age as usize) / 2).min(ep.frames.len() - 1);
+                    let fr = ep.frames[fidx];
+                    push_small_rect_json(&mut o, db.resolve_small_img(fr.img_id), fr.img_id, fr.dx as i16, fr.dy as i16);
+                } else {
+                    o.push_str("null");
+                }
+            } else {
+                o.push_str("null");
+            }
+            o.push('}');
+        }
+        o.push_str("],\"projectiles\":[");
+        for (i, pr) in w.projectiles.iter().enumerate() {
+            if i > 0 { o.push(','); }
+            o.push_str(&format!(
+                "{{\"x\":{},\"y\":{},\"tx\":{},\"ty\":{},\"dir\":{},\"kind\":{},\"age\":{},\"img\":",
+                pr.x as i32, pr.y as i32, pr.tx, pr.ty, pr.dir, pr.fallback_kind, pr.age
+            ));
+            if let Some(ap) = db.arrow_paint(pr.arrow_id) {
+                let img_id = ap.img_ids[(pr.age as usize) % 3];
+                if img_id >= 0 {
+                    push_small_rect_json(&mut o, db.resolve_small_img(img_id), img_id, 0, 0);
+                } else {
+                    o.push_str("null");
+                }
+            } else {
+                o.push_str("null");
+            }
+            o.push('}');
         }
         o.push_str("],\"floats\":[");
         for (i, ft) in w.float_texts.iter().enumerate() {
@@ -893,14 +1006,20 @@ impl HostRuntime {
             o.push_str(&format!("{{\"x\":{},\"y\":{},\"text\":\"{}\",\"heal\":{},\"life\":{}}}", ft.x, ft.y, json_escape(&ft.text), ft.is_heal, ft.life));
         }
 
-        // Real Skills with names & icon rects from vSkill!
+        // Real Skills with names, icon rects from vSkill, AND live cooldown ms!
+        let now_ms = crate::world::now_epoch_ms();
         o.push_str("],\"skills\":[");
         for (i, &sid) in w.skills.iter().enumerate() {
             if i > 0 { o.push(','); }
             let info = db.skill_info(sid);
             let sname = info.map(|s| s.name.as_str()).unwrap_or("Chiêu");
             let icon_id = info.map(|s| s.icon_id).unwrap_or(-1);
-            o.push_str(&format!("{{\"id\":{},\"name\":\"{}\",\"icon\":", sid, json_escape(sname)));
+            let cd_total = info.map(|s| s.cooldown_ms.max(250)).unwrap_or(550);
+            let cd_left = w.skill_ready_at_ms.get(&sid).copied().unwrap_or(0).saturating_sub(now_ms) as i32;
+            o.push_str(&format!(
+                "{{\"id\":{},\"name\":\"{}\",\"cd_left\":{},\"cd_total\":{},\"icon\":",
+                sid, json_escape(sname), cd_left, cd_total
+            ));
             push_small_rect_json(&mut o, db.resolve_small_img(icon_id), icon_id, 0, 0);
             o.push('}');
         }

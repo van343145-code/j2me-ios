@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v1.6.0"
+          TAG="nsovtidol-qltk-v1.7.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v1.6.0 (.ipa) — Exact 1:1 Class_em Main Menu, Pixel Bitmap Fonts Everywhere, Full-Bleed GameScr, hd/right.png & Class_fb Menu" \
-            --notes "Học & dựng chuẩn xác 1:1 từ NSOVTIDOL-v1.0.18.jar đang chạy trên MicroEmulator: (1) Màn hình chính mở app giống hệt Class_em (real_1_menu.png) với nền trời/mặt trời/mây/núi/làng Kojin cân tỷ lệ cả màn dọc & ngang, logo tt.png và 5 bảng gỗ viền đá góc bạc xếp chồng; (2) Font chữ bitmap pixel gốc (NsoPixelText từ x1/font/*.png + font_data/*) phủ toàn bộ nút mây, menu, ZModForm và HUD; (3) Màn game Full-Bleed 100% không còn thanh gỗ che đáy, sửa nút đánh góc phải sang đúng vòng tomoe mây hd/right.png & hd/right2.png (50x50), thêm thanh menu ngang Class_fb bằng ô mây hd/btnlBig0.png (57x57) + lưới 4 cột ZModForm Menu Chức Năng; (4) Sửa lá thu rơi map Orochi dùng đúng u/cobay.png (4 frame), phi tiêu mục tiêu u/f.png (3 frame), đường chân trời parallax map luôn nổi đúng trên nền đất và sửa lệch 1 tile vách ngầm tileset 2 (Làng Tone/Haruna/Thác Sương)."
+            --title "NSOVTIDOL QLTK iOS v1.7.0 (.ipa) — Exact Class_eu Touch Button Coords, Full nj_skill/nj_effect/nj_arrow Combat FX, 30-Frame CharInfo & Clean GameScr" \
+            --notes "Tập trung hoàn thiện 100% lõi game chuẩn bản gốc NSOVTIDOL-v1.0.18.jar (gỡ bỏ toàn bộ UI Auto/VTStatusHud rối mắt trong màn game, để toàn bộ bật/tắt Auto ở ngoài MainForm): (1) Tọa độ vị trí từng nút bấm chính xác từ Class_eu.a(false): D-Pad 3 nút (hoặc Cần Analog shuriken hd/analog1+2) góc dưới trái, 5 ô kỹ năng hd/skill.png nằm giữa đáy có màn che hồi chiêu (cooldown) thật từ vSkill, và cụm bán nguyệt góc dưới phải quanh nút đánh hd/right.png gồm hd/focus.png ở TRÊN, bình HP hd/hpp.png ở CHÉO TRÊN TRÁI, bình MP hd/mpp.png ở BÊN TRÁI; (2) Giải mã đầy đủ nj_arrow, nj_effect và nj_skill từ gói vData (-28/-122) + đủ 30 frame Class_ev.ed[0..29] (gồm 4 frame nhào lộn Khinh Công ed[8..11], 8 thế ra chiêu mặt đất ed[13..20] và 8 thế ra chiêu trên không ed[22..29]); (3) Hiệu ứng chiêu thức khi đánh quái: vệt chém/hào quang effectdata/nj_effect, đạn bay xoay góc tới quái (nj_arrow / kunai / phi tiêu / lửa), nổ trúng đích, quái giật nhấp nháy tia lửa e/sp0..2 khi trúng đòn và nhảy số sát thương bitmap pixel."

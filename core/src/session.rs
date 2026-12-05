@@ -149,10 +149,13 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                         .unwrap_or((false, Default::default(), 10));
                     let map = h.maps.get_or_default(map_id);
 
-                    // 30Hz (33ms) exact Class_kd.java Ninja terrain physics & smooth movement!
+                    // 30Hz (33ms) exact Class_kd.java Ninja terrain physics & SkillPaint/Projectile animation!
                     if last_phys_tick.elapsed() >= Duration::from_millis(33) {
                         last_phys_tick = Instant::now();
-                        if let Some(w) = h.worlds.get_mut(&account_id) {
+                        let host_ref = &mut *h;
+                        let db = &host_ref.gamedata;
+                        if let Some(w) = host_ref.worlds.get_mut(&account_id) {
+                            w.step_combat_visuals(db);
                             let phys_acts = w.step_local_physics(&map);
                             out.extend(phys_acts);
                         }
@@ -199,13 +202,15 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                             if !mobs.is_empty() {
                                 let _ = client.send(&build_attack_mobs(&mobs));
                                 if let Ok(mut h) = host.lock() {
-                                    if let Some(w) = h.worlds.get_mut(&account_id) {
+                                    let host_ref = &mut *h;
+                                    let db = &host_ref.gamedata;
+                                    if let Some(w) = host_ref.worlds.get_mut(&account_id) {
                                         w.packets_tx += 1;
-                                        w.attack_anim_ticks = 6;
+                                        let sid = w.skills.get(w.selected_skill_idx).copied().unwrap_or(-1);
+                                        let kind = (w.selected_skill_idx % 5) as u8;
                                         if let Some(m) = w.mobs.iter().find(|x| x.id == mobs[0]) {
-                                            let (mx, my) = (m.x, m.y);
-                                            let kind = (w.selected_skill_idx % 5) as u8;
-                                            w.effects.push(VisualFx { kind, x: mx, y: my - 20, life: 10 });
+                                            let (mid, mx, my) = (m.id, m.x, m.y);
+                                            w.trigger_skill_cast(db, sid, kind, Some(mid), (mx, my));
                                         }
                                     }
                                 }
@@ -217,8 +222,8 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                             if let Ok(mut h) = host.lock() {
                                 if let Some(w) = h.worlds.get_mut(&account_id) {
                                     w.packets_tx += 1;
-                                    let (px, py) = (w.body.x, w.body.y);
-                                    w.effects.push(VisualFx { kind: 4, x: px, y: py - 24, life: 12 });
+                                    let (px, py, dir) = (w.body.x, w.body.y, w.body.dir);
+                                    w.effects.push(VisualFx { kind: 4, eff_id: 0, x: px, y: py - 24, dir, age: 0, life: 12 });
                                 }
                             }
                         }
@@ -417,6 +422,9 @@ fn queue_missing_world_assets(
         if let Some(sk) = db.skill_info(sid) {
             queue_missing_small_img(sk.icon_id, db, data_root, tracker, replies, &mut img_budget);
         }
+        for eff_img in db.collect_skill_img_ids(sid) {
+            queue_missing_small_img(eff_img, db, data_root, tracker, replies, &mut img_budget);
+        }
     }
     for it in &w.items {
         if let Some(info) = db.item_info(it.template_id) {
@@ -496,7 +504,11 @@ fn handle_incoming_packet(
                 h.gamedata.parse_vdata_packet(payload);
                 let _ = std::fs::write(data_root.join("cache").join("data").join("sub_-122.bin"), payload);
                 sync.pending_mask &= !(1 << 0);
-                let msg = format!("[DATA] Nạp {} SmallImg + {} Part thật!", h.gamedata.small_imgs.len(), h.gamedata.parts.len());
+                let msg = format!(
+                    "[DATA] Nạp {} SmallImg, {} Part, {} SkillPaint, {} Effect, {} Arrow!",
+                    h.gamedata.small_imgs.len(), h.gamedata.parts.len(),
+                    h.gamedata.skill_paints.len(), h.gamedata.effects.len(), h.gamedata.arrows.len()
+                );
                 if let Some(w) = h.worlds.get_mut(&account_id) { w.packets_rx += 1; w.push_log(msg.clone()); }
                 h.push_global_log(msg);
                 maybe_finish_data_sync(sync, &mut h, account_id, &mut replies);
@@ -764,12 +776,17 @@ fn handle_incoming_packet(
                 let mut r = NsoReader::new(payload);
                 if let (Some(mid), Some(hp_now)) = (r.read_u8(), r.read_i32()) {
                     let dmg = r.read_i32().unwrap_or(0);
+                    let mut hit_pos = None;
                     if let Some(m) = w.mobs.iter_mut().find(|x| x.id == mid) {
                         let dealt = if dmg > 0 { dmg } else { (m.hp - hp_now).max(0) };
                         m.hp = hp_now.max(0);
-                        let (mx, my) = (m.x, m.y);
+                        hit_pos = Some((m.x, m.y, dealt));
+                    }
+                    if let Some((mx, my, dealt)) = hit_pos {
+                        w.mob_hit_ticks.insert(mid, 6);
+                        w.effects.push(VisualFx { kind: (w.selected_skill_idx % 5) as u8, eff_id: 0, x: mx, y: my - 18, dir: w.body.dir, age: 0, life: 8 });
                         if dealt > 0 {
-                            w.float_texts.push(FloatText { x: mx, y: my - 40, text: format!("-{}", dealt), is_heal: false, life: 14 });
+                            w.float_texts.push(FloatText { x: mx, y: my - 40, text: format!("-{}", dealt), is_heal: false, life: 15 });
                         }
                     }
                 }
@@ -777,10 +794,15 @@ fn handle_incoming_packet(
             CMD_MOB_DIE => {
                 let mut r = NsoReader::new(payload);
                 if let Some(mid) = r.read_u8() {
+                    let mut die_pos = None;
                     if let Some(m) = w.mobs.iter_mut().find(|x| x.id == mid) {
                         m.hp = 0;
                         m.status = 0;
+                        die_pos = Some((m.x, m.y));
                         w.kills += 1;
+                    }
+                    if let Some((mx, my)) = die_pos {
+                        w.effects.push(VisualFx { kind: 4, eff_id: 0, x: mx, y: my - 18, dir: 1, age: 0, life: 10 });
                     }
                 }
             }

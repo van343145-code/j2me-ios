@@ -1,10 +1,19 @@
 //! Real live world state + smooth 20Hz interactive terrain physics & controller
 //! for each NSO account session (100% driven by real server packets + real Class_cs maps).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::gamedata::GameDataDb;
 use crate::protocol::{ParsedBagItem, ParsedCharSlot, ParsedItemMap, ParsedMob, ParsedNpc, ParsedWaypoint};
 use crate::terrain::{PhysicsBody, TileMap};
+
+pub fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPhase {
@@ -56,10 +65,43 @@ pub struct OtherPlayer {
 
 #[derive(Debug, Clone)]
 pub struct VisualFx {
-    pub kind: u8,
+    pub kind: u8,     // fallback style 0..4 (slash/ice/fire/wind/impact)
+    pub eff_id: i16,  // real `nj_effect` EffectCharPaint ID (> 0 when live!)
     pub x: i32,
     pub y: i32,
+    pub dir: i8,
+    pub age: u8,
     pub life: u8,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveProjectile {
+    pub arrow_id: i16,      // real `nj_arrow` ArrowPaint ID (> 0 when live!)
+    pub fallback_kind: u8,  // 0..4 visual style when offline/unloaded
+    pub eff_impact_id: i16, // real `nj_effect` impact burst ID on arrival!
+    pub x: f32,
+    pub y: f32,
+    pub tx: i32,
+    pub ty: i32,
+    pub speed: f32,
+    pub dir: i8,
+    pub target_mob_id: Option<u8>,
+    pub age: u8,
+    pub life: u8,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveSkillCast {
+    pub skill_id: i16,
+    pub fallback_kind: u8,
+    pub step: u8,
+    pub sub_tick: u8,
+    pub airborne: bool,
+    pub dir: i8,
+    pub target_x: i32,
+    pub target_y: i32,
+    pub target_mob_id: Option<u8>,
+    pub cur_char_frame: u8, // Exact `Class_ev.ed[0..29]` index!
 }
 
 #[derive(Debug, Clone)]
@@ -149,7 +191,11 @@ pub struct LiveWorld {
     pub target_mob_id: Option<u8>,
     pub zones: Vec<ZoneEntry>,
 
-    // Transient UI/Viewer elements
+    // Transient UI/Viewer elements & Combat Animation Engine
+    pub active_cast: Option<ActiveSkillCast>,
+    pub projectiles: Vec<ActiveProjectile>,
+    pub mob_hit_ticks: HashMap<u8, u8>,
+    pub skill_ready_at_ms: HashMap<i16, u64>,
     pub effects: Vec<VisualFx>,
     pub float_texts: Vec<FloatText>,
     pub chat_lines: VecDeque<String>,
@@ -212,6 +258,10 @@ impl Default for LiveWorld {
             other_players: Vec::new(),
             target_mob_id: None,
             zones: Vec::new(),
+            active_cast: None,
+            projectiles: Vec::new(),
+            mob_hit_ticks: HashMap::new(),
+            skill_ready_at_ms: HashMap::new(),
             effects: Vec::new(),
             float_texts: Vec::new(),
             chat_lines: VecDeque::with_capacity(30),
@@ -250,7 +300,12 @@ impl LiveWorld {
         if self.attack_anim_ticks > 0 {
             self.attack_anim_ticks -= 1;
         }
+        self.mob_hit_ticks.retain(|_, v| {
+            if *v > 0 { *v -= 1; }
+            *v > 0
+        });
         self.effects.retain_mut(|e| {
+            e.age = e.age.saturating_add(1);
             if e.life > 0 { e.life -= 1; }
             e.life > 0
         });
@@ -259,6 +314,221 @@ impl LiveWorld {
             if f.life > 0 { f.life -= 1; }
             f.life > 0
         });
+    }
+
+    /// Starts a real NSO skill cast animation (`nj_skill` stand/fly poses + cast aura + projectile + impact!).
+    pub fn trigger_skill_cast(
+        &mut self,
+        db: &GameDataDb,
+        skill_id: i16,
+        fallback_kind: u8,
+        target_mob_id: Option<u8>,
+        target_pos: (i32, i32),
+    ) {
+        let airborne = !self.body.on_ground;
+        let dir = if (target_pos.0 - self.body.x).abs() > 4 {
+            if target_pos.0 >= self.body.x { 1 } else { -1 }
+        } else {
+            self.body.dir
+        };
+        self.body.dir = dir;
+        self.attack_anim_ticks = 10;
+
+        // Track real cooldown from `vSkill` (`cooldown_ms`)!
+        let cd_ms = db
+            .skill_info(skill_id)
+            .map(|s| s.cooldown_ms.max(250) as u64)
+            .unwrap_or(550);
+        self.skill_ready_at_ms.insert(skill_id, now_epoch_ms().saturating_add(cd_ms));
+
+        let init_frame = if airborne { 22 } else { 13 };
+        self.active_cast = Some(ActiveSkillCast {
+            skill_id,
+            fallback_kind,
+            step: 0,
+            sub_tick: 0,
+            airborne,
+            dir,
+            target_x: target_pos.0,
+            target_y: target_pos.1,
+            target_mob_id,
+            cur_char_frame: init_frame,
+        });
+        // Execute step 0 immediately so response is instantaneous!
+        self.step_combat_visuals(db);
+    }
+
+    /// Advances active `SkillPaint` cast frames & flying `ActiveProjectile`s at 30Hz!
+    pub fn step_combat_visuals(&mut self, db: &GameDataDb) {
+        // 1. Advance active skill cast
+        if let Some(mut cast) = self.active_cast.take() {
+            let mut keep = true;
+            if cast.sub_tick == 0 {
+                let sp_opt = db.skill_paint_for_skill(cast.skill_id);
+                let px = self.body.x;
+                let py = self.body.y;
+                let d = cast.dir as i32;
+
+                if let Some(sp) = sp_opt {
+                    let steps = if cast.airborne && !sp.fly.is_empty() { &sp.fly } else { &sp.stand };
+                    if let Some(sip) = steps.get(cast.step as usize) {
+                        cast.cur_char_frame = (sip.status.max(0) as u8).min(29);
+                        // Spawn real caster aura / slash `EffectCharPaint`s (`effS0`, `effS1`, `effS2`)!
+                        for &(eid, edx, edy) in &[
+                            (sip.eff_s0_id, sip.e0_dx, sip.e0_dy),
+                            (sip.eff_s1_id, sip.e1_dx, sip.e1_dy),
+                            (sip.eff_s2_id, sip.e2_dx, sip.e2_dy),
+                        ] {
+                            if eid > 0 {
+                                let len = db.effect_paint(eid).map(|e| e.frames.len() as u8).unwrap_or(4).max(3);
+                                self.effects.push(VisualFx {
+                                    kind: cast.fallback_kind,
+                                    eff_id: eid,
+                                    x: px + d * (edx as i32),
+                                    y: py + (edy as i32),
+                                    dir: cast.dir,
+                                    age: 0,
+                                    life: len.saturating_mul(2).max(6),
+                                });
+                            }
+                        }
+                        // Spawn real `ArrowPaint` projectile!
+                        if sip.arrow_id > 0 {
+                            self.projectiles.push(ActiveProjectile {
+                                arrow_id: sip.arrow_id,
+                                fallback_kind: cast.fallback_kind,
+                                eff_impact_id: sp.eff_id,
+                                x: (px + d * (sip.adx as i32)) as f32,
+                                y: (py + (sip.ady as i32) - 18) as f32,
+                                tx: cast.target_x,
+                                ty: cast.target_y - 18,
+                                speed: 24.0,
+                                dir: cast.dir,
+                                target_mob_id: cast.target_mob_id,
+                                age: 0,
+                                life: 24,
+                            });
+                        } else if cast.step as usize + 1 >= steps.len() && sp.eff_id > 0 {
+                            // Melee skill impact directly on target!
+                            let len = db.effect_paint(sp.eff_id).map(|e| e.frames.len() as u8).unwrap_or(5).max(4);
+                            self.effects.push(VisualFx {
+                                kind: cast.fallback_kind,
+                                eff_id: sp.eff_id,
+                                x: cast.target_x,
+                                y: cast.target_y - 18,
+                                dir: cast.dir,
+                                age: 0,
+                                life: len.saturating_mul(2).max(8),
+                            });
+                            if let Some(mid) = cast.target_mob_id {
+                                self.mob_hit_ticks.insert(mid, 6);
+                            }
+                        }
+                        cast.step += 1;
+                    } else {
+                        keep = false;
+                    }
+                } else {
+                    // Authentic 4-step offline / fallback ninja slash + projectile combo!
+                    let base = if cast.airborne { 22u8 } else { 13u8 };
+                    let seq = [base, base + 2, base + 4, base + 6];
+                    if (cast.step as usize) < seq.len() {
+                        cast.cur_char_frame = seq[cast.step as usize];
+                        if cast.step == 0 {
+                            // Caster slash arc!
+                            self.effects.push(VisualFx {
+                                kind: cast.fallback_kind,
+                                eff_id: 0,
+                                x: px + d * 24,
+                                y: py - 20,
+                                dir: cast.dir,
+                                age: 0,
+                                life: 10,
+                            });
+                        } else if cast.step == 1 {
+                            // Launch flying kunai / elemental projectile toward target!
+                            self.projectiles.push(ActiveProjectile {
+                                arrow_id: 0,
+                                fallback_kind: cast.fallback_kind,
+                                eff_impact_id: 0,
+                                x: (px + d * 18) as f32,
+                                y: (py - 22) as f32,
+                                tx: cast.target_x,
+                                ty: cast.target_y - 18,
+                                speed: 24.0,
+                                dir: cast.dir,
+                                target_mob_id: cast.target_mob_id,
+                                age: 0,
+                                life: 22,
+                            });
+                        }
+                        cast.step += 1;
+                    } else {
+                        keep = false;
+                    }
+                }
+            }
+            if keep {
+                cast.sub_tick = (cast.sub_tick + 1) % 2; // 15Hz skill frame pace (exact NSO feel!)
+                self.attack_anim_ticks = self.attack_anim_ticks.max(2);
+                self.active_cast = Some(cast);
+            }
+        }
+
+        // 2. Advance flying projectiles & trigger impact burst + mob hit-flash on arrival!
+        let mut arrived_fx: Vec<(u8, i16, i32, i32, i8, Option<u8>)> = Vec::new();
+        for p in &mut self.projectiles {
+            if let Some(mid) = p.target_mob_id {
+                if let Some(m) = self.mobs.iter().find(|x| x.id == mid && x.hp > 0) {
+                    p.tx = m.x;
+                    p.ty = m.y - 18;
+                }
+            }
+            let dx = (p.tx as f32) - p.x;
+            let dy = (p.ty as f32) - p.y;
+            let dist = (dx * dx + dy * dy).sqrt();
+            p.age = p.age.saturating_add(1);
+            if dist <= p.speed || p.life <= 1 {
+                p.x = p.tx as f32;
+                p.y = p.ty as f32;
+                p.life = 0;
+                arrived_fx.push((p.fallback_kind, p.eff_impact_id, p.tx, p.ty, p.dir, p.target_mob_id));
+            } else {
+                p.x += (dx / dist) * p.speed;
+                p.y += (dy / dist) * p.speed;
+                p.life = p.life.saturating_sub(1);
+            }
+        }
+        self.projectiles.retain(|p| p.life > 0);
+
+        for (fkind, impact_id, ix, iy, dir, mid_opt) in arrived_fx {
+            let life = db.effect_paint(impact_id).map(|e| (e.frames.len() as u8).saturating_mul(2).max(8)).unwrap_or(10);
+            self.effects.push(VisualFx {
+                kind: fkind,
+                eff_id: impact_id,
+                x: ix,
+                y: iy,
+                dir,
+                age: 0,
+                life,
+            });
+            if let Some(mid) = mid_opt {
+                self.mob_hit_ticks.insert(mid, 6);
+                // In offline preview mode, apply practice damage & respawn cleanly so user can test full combat loop!
+                if self.is_map_preview {
+                    if let Some(m) = self.mobs.iter_mut().find(|x| x.id == mid) {
+                        let dmg = 1480 + ((self.move_sync_div as i32 * 73) % 920);
+                        m.hp = (m.hp - dmg).max(0);
+                        self.float_texts.push(FloatText { x: ix, y: iy - 22, text: format!("-{}", dmg), is_heal: false, life: 16 });
+                        if m.hp == 0 {
+                            m.hp = m.max_hp;
+                            self.kills += 1;
+                            self.float_texts.push(FloatText { x: ix, y: iy - 38, text: "+350 EXP".into(), is_heal: true, life: 18 });
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Real 30Hz Class_kd Ninja physics + path-following controller (Class_cs terrain collision).
@@ -332,7 +602,7 @@ impl LiveWorld {
         }
         if did_double_jump {
             // Spawn Ninja Khinh Công dust/cloud burst under feet!
-            self.effects.push(VisualFx { kind: 3, x: self.body.x, y: self.body.y - 6, life: 8 });
+            self.effects.push(VisualFx { kind: 3, eff_id: 0, x: self.body.x, y: self.body.y - 6, dir: self.body.dir, age: 0, life: 8 });
         }
 
         // Update real animation state for CharPainter
@@ -383,6 +653,10 @@ impl LiveWorld {
         self.items.clear();
         self.other_players.clear();
         self.waypoints.clear();
+        self.active_cast = None;
+        self.projectiles.clear();
+        self.mob_hit_ticks.clear();
+        self.skill_ready_at_ms.clear();
         self.effects.clear();
         self.float_texts.clear();
         self.npc_dialog = None;

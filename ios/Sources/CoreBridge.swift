@@ -183,6 +183,7 @@ struct ViewerMobModel: Codable, Identifiable {
     let status: Int
     let is_boss: Bool
     let lvl_boss: Int
+    let hit: Bool?
     let f: [MobSubRectModel]?
 }
 
@@ -219,7 +220,21 @@ struct ViewerFxModel: Codable {
     let kind: Int
     let x: Int
     let y: Int
+    let dir: Int?
+    let age: Int?
     let life: Int
+    let img: SmallRectModel?
+}
+
+struct ViewerProjectileModel: Codable {
+    let x: Int
+    let y: Int
+    let tx: Int
+    let ty: Int
+    let dir: Int
+    let kind: Int
+    let age: Int
+    let img: SmallRectModel?
 }
 
 struct ViewerFloatModel: Codable {
@@ -233,6 +248,8 @@ struct ViewerFloatModel: Codable {
 struct ViewerSkillModel: Codable, Identifiable {
     let id: Int
     let name: String
+    let cd_left: Int?
+    let cd_total: Int?
     let icon: SmallRectModel?
 }
 
@@ -289,6 +306,7 @@ struct ViewerSceneModel: Codable {
     let items: [ViewerItemModel]
     let players: [ViewerPlayerModel]
     let effects: [ViewerFxModel]
+    let projectiles: [ViewerProjectileModel]?
     let floats: [ViewerFloatModel]
     let skills: [ViewerSkillModel]
     let bag: [ViewerBagItemModel]

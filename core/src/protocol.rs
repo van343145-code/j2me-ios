@@ -669,9 +669,9 @@ pub fn parse_small_image(payload: &[u8]) -> Option<(i32, Vec<u8>)> {
     Some((img_id, bytes.to_vec()))
 }
 
-/// Parses CMD_NOT_MAP (-28) sub -108 Mob PNG frames response (Class_at.java lines 27596-27770).
-/// Layout: sub(-108), tid(i16), typeLoad(i8), frameCount(u8), then frameCount * [len(i32) + pngBytes].
-pub fn parse_mob_data(payload: &[u8]) -> Option<(i16, Vec<Vec<u8>>)> {
+/// Parses CMD_NOT_MAP (-28) sub -108 Mob PNG frames + optional atlas ImageInfo/Frame table
+/// (Class_at.java lines 27596-28280 & Class_ci.java lines 1037-1054).
+pub fn parse_mob_data(payload: &[u8]) -> Option<(i16, Vec<Vec<u8>>, Option<crate::gamedata::MobSpriteDef>)> {
     const PNG_SIG: &[u8; 4] = b"\x89PNG";
     let mut r = NsoReader::new(payload);
     if r.read_i8()? != SUB_MOB_DATA {
@@ -680,9 +680,10 @@ pub fn parse_mob_data(payload: &[u8]) -> Option<(i16, Vec<Vec<u8>>)> {
     let tid = r.read_i16()?;
     let _type_load = r.read_i8()?;
     let count_byte = r.read_u8()? as usize;
-    let max_frames = count_byte.clamp(1, 16);
+    // Special case in Class_at.java:27637: tid == 98 or 99 sends 1 atlas PNG despite count_byte
+    let img_loop = if tid == 98 || tid == 99 { 1 } else { count_byte.clamp(1, 16) };
     let mut frames = Vec::new();
-    for _ in 0..max_frames {
+    for _ in 0..img_loop {
         let Some(len_i32) = r.read_i32() else { break };
         if len_i32 <= 8 || (len_i32 as usize) > r.remaining() {
             break;
@@ -693,7 +694,6 @@ pub fn parse_mob_data(payload: &[u8]) -> Option<(i16, Vec<Vec<u8>>)> {
         }
     }
     if frames.is_empty() {
-        // Fallback scan for embedded PNG signature inside special/boss mob packets
         if let Some(pos) = payload.windows(4).position(|w| w == PNG_SIG) {
             if pos >= 4 {
                 let len = i32::from_be_bytes([payload[pos - 4], payload[pos - 3], payload[pos - 2], payload[pos - 1]]);
@@ -703,7 +703,69 @@ pub fn parse_mob_data(payload: &[u8]) -> Option<(i16, Vec<Vec<u8>>)> {
             }
         }
     }
-    if frames.is_empty() { None } else { Some((tid, frames)) }
+    if frames.is_empty() {
+        return None;
+    }
+
+    // Parse optional trailing atlas metadata (Class_at.java:27809-28280) when mob uses 1 spritesheet
+    let mut atlas_def: Option<crate::gamedata::MobSpriteDef> = None;
+    if frames.len() == 1 && r.remaining() >= 6 {
+        let ok = (|| -> Option<crate::gamedata::MobSpriteDef> {
+            let has_boss = r.read_bool()?;
+            if has_boss {
+                let c_len = r.read_u8()? as usize;
+                let _ = r.read_bytes(c_len)?;
+                let d1 = r.read_u8()? as usize;
+                for _ in 0..d1 {
+                    let d2 = r.read_u8()? as usize;
+                    let _ = r.read_bytes(d2)?;
+                }
+            }
+            let anim_flag = r.read_i32()?;
+            if anim_flag == 0 {
+                return None;
+            }
+            let n_rects = r.read_u8()? as usize;
+            if n_rects == 0 || n_rects > 128 {
+                return None;
+            }
+            let mut rects = Vec::with_capacity(n_rects);
+            for _ in 0..n_rects {
+                let _id = r.read_u8()?;
+                let x0 = r.read_u8()? as i16;
+                let y0 = r.read_u8()? as i16;
+                let w = r.read_u8()? as i16;
+                let h = r.read_u8()? as i16;
+                rects.push((x0, y0, w, h));
+            }
+            let n_anim = r.read_i16()?.max(0) as usize;
+            if n_anim == 0 || n_anim > 128 {
+                return None;
+            }
+            let mut anim_frames = Vec::with_capacity(n_anim);
+            for _ in 0..n_anim {
+                let n_sub = r.read_u8()? as usize;
+                let mut subs = Vec::with_capacity(n_sub.min(32));
+                for _ in 0..n_sub {
+                    let dx = r.read_i16()?;
+                    let dy = r.read_i16()?;
+                    let idx = r.read_u8()? as usize;
+                    if let Some(&(x, y, w, h)) = rects.get(idx) {
+                        if w > 0 && h > 0 {
+                            subs.push(crate::gamedata::MobSubRect { x, y, w, h, dx, dy });
+                        }
+                    }
+                }
+                if !subs.is_empty() {
+                    anim_frames.push(subs);
+                }
+            }
+            if anim_frames.is_empty() { None } else { Some(crate::gamedata::MobSpriteDef { frames: anim_frames }) }
+        })();
+        atlas_def = ok;
+    }
+
+    Some((tid, frames, atlas_def))
 }
 
 #[cfg(test)]
@@ -856,9 +918,10 @@ mod tests {
         mw.write_i32(fake_png.len() as i32);
         for &b in &fake_png { mw.write_u8(b); }
 
-        let (tid, frames) = parse_mob_data(&mw.into_bytes()).expect("Must parse -28/-108 Mob PNGs");
+        let (tid, frames, atlas) = parse_mob_data(&mw.into_bytes()).expect("Must parse -28/-108 Mob PNGs");
         assert_eq!(tid, 42);
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0], fake_png);
+        assert!(atlas.is_none());
     }
 }

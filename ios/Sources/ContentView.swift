@@ -10,31 +10,80 @@ struct ContentView: View {
     @State private var toastMsg: String?
 
     var body: some View {
+        let onlineCount = bridge.hostState?.online_count ?? 0
+        let totalCount = bridge.hostState?.accounts.count ?? 0
+
         ZStack {
-            TabView(selection: $selectedTab) {
-                AccountsScreen(bridge: bridge, onToast: flashToast)
-                    .tabItem {
-                        Label("Tài khoản", systemImage: "person.3.fill")
-                    }
-                    .tag(0)
+            NsoPalette.screenBg.ignoresSafeArea()
 
-                GlobalConfigScreen(bridge: bridge, onToast: flashToast)
-                    .tabItem {
-                        Label("Cấu hình", systemImage: "slider.horizontal.3")
+            VStack(spacing: 6) {
+                // Top Official NSO + NSOVTIDOL Compact Banner
+                HStack(spacing: 8) {
+                    if let logo = NsoAssetCache.shared.uiImage(subdir: "u", name: "nso_logo") {
+                        Image(uiImage: logo)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 66, height: 37)
                     }
-                    .tag(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        NsoOutlinedLabel(text: "[NSOVTIDOL QLTK]", size: 13, color: NsoPalette.yellowInput)
+                        Text("Online: \(onlineCount)/\(totalCount) nick · v1.4.0")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundColor(onlineCount > 0 ? NsoPalette.onlineGreen : NsoPalette.mutedCream)
+                    }
+                    Spacer(minLength: 4)
+                    NsoCloudButton(
+                        title: "OLED 0FPS",
+                        selected: false,
+                        textColor: NsoPalette.creamText,
+                        fontSize: 10,
+                        height: 25
+                    ) {
+                        isSleepOLED = true
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
 
-                ProxyScreen(bridge: bridge, onToast: flashToast)
-                    .tabItem {
-                        Label("Proxy", systemImage: "network")
-                    }
-                    .tag(2)
+                // Authentic Silver-Cornered ZModForm Main Wood Frame (`hd/bd0.png` + `hd/bd1.png`)
+                NsoWoodPanel(titleBadge: "VTninjaPro · QLTK", contentPadding: 8) {
+                    VStack(spacing: 7) {
+                        // Top Cloud Tab Row (1:1 with ZModForm `Train | PK | Auto | VTninjaPro`!)
+                        HStack(spacing: 5) {
+                            NsoCloudButton(title: "Tài khoản", selected: selectedTab == 0, fontSize: 11, height: 27, expand: true) {
+                                selectedTab = 0
+                            }
+                            NsoCloudButton(title: "Auto Setup", selected: selectedTab == 1, fontSize: 11, height: 27, expand: true) {
+                                selectedTab = 1
+                            }
+                            NsoCloudButton(title: "Proxy", selected: selectedTab == 2, fontSize: 11, height: 27, expand: true) {
+                                selectedTab = 2
+                            }
+                            NsoCloudButton(title: "Server", selected: selectedTab == 3, fontSize: 11, height: 27, expand: true) {
+                                selectedTab = 3
+                            }
+                        }
+                        .padding(.top, 2)
 
-                SettingsScreen(bridge: bridge, bgKeeper: bgKeeper, isSleepOLED: $isSleepOLED, onToast: flashToast)
-                    .tabItem {
-                        Label("Cài đặt", systemImage: "gearshape.fill")
+                        // Inner Framed Content Well
+                        ZStack {
+                            if selectedTab == 0 {
+                                AccountsScreen(bridge: bridge, onToast: flashToast)
+                            } else if selectedTab == 1 {
+                                GlobalConfigScreen(bridge: bridge, onToast: flashToast)
+                            } else if selectedTab == 2 {
+                                ProxyScreen(bridge: bridge, onToast: flashToast)
+                            } else {
+                                SettingsScreen(bridge: bridge, bgKeeper: bgKeeper, isSleepOLED: $isSleepOLED, onToast: flashToast)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(NsoPalette.panelWoodInner)
+                        .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
                     }
-                    .tag(3)
+                }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 4)
             }
 
             // OLED Black Sleep Screen (0 FPS GPU while background Rust sessions keep running!)
@@ -46,7 +95,7 @@ struct ContentView: View {
                             Circle().fill(Color.green).frame(width: 12, height: 12)
                             Text("Chế độ treo nền tối OLED · 0 FPS")
                                 .font(.headline)
-                                .foregroundColor(.white)
+                                .foregroundColor(NsoPalette.yellowInput)
                             if let s = bridge.hostState {
                                 Text("Đang chạy: \(s.online_count)/\(s.accounts.count) tài khoản")
                                     .font(.caption.monospaced())
@@ -64,22 +113,22 @@ struct ContentView: View {
                     .onTapGesture { isSleepOLED = false }
             }
 
+            // Authentic Cloud Toast Banner
             if let msg = toastMsg {
                 VStack {
-                    Text(msg)
-                        .font(.caption.bold())
+                    NsoOutlinedLabel(text: msg, size: 12, color: NsoPalette.yellowInput)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(Color.blue)
-                        .foregroundColor(.white)
-                        .cornerRadius(12)
-                        .padding(.top, 52)
+                        .background(NsoCloudBg(selected: true))
+                        .padding(.top, 46)
                         .padding(.horizontal, 16)
                     Spacer()
                 }
+                .allowsHitTesting(false)
             }
         }
+        .preferredColorScheme(.dark)
         .fullScreenCover(isPresented: $bridge.isViewerPresented) {
             GameViewScreen(bridge: bridge)
         }

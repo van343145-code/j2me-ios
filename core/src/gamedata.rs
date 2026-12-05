@@ -77,6 +77,21 @@ pub struct ItemTemplate {
     pub part: i16,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct MobSubRect {
+    pub x: i16,
+    pub y: i16,
+    pub w: i16,
+    pub h: i16,
+    pub dx: i16,
+    pub dy: i16,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MobSpriteDef {
+    pub frames: Vec<Vec<MobSubRect>>,
+}
+
 #[derive(Debug, Default)]
 pub struct GameDataDb {
     pub cache_dir: PathBuf,
@@ -89,6 +104,7 @@ pub struct GameDataDb {
     pub map_names: Vec<String>,
     pub npc_templates: Vec<NpcTemplate>,
     pub mob_templates: Vec<MobTemplate>,
+    pub mob_sprites: HashMap<i16, MobSpriteDef>,
     pub skills_by_id: HashMap<i16, SkillInfo>,
     pub item_templates: Vec<ItemTemplate>,
 }
@@ -360,7 +376,21 @@ impl GameDataDb {
 
     pub fn resolve_small_img(&self, img_id: i16) -> Option<SmallImgRect> {
         if img_id < 0 { return None; }
-        self.small_imgs.get(img_id as usize).copied()
+        let r = self.small_imgs.get(img_id as usize).copied()?;
+        // CRITICAL (exact Class_fn.java:107): Big0..Big4 are 255x255!
+        // Any entry with big_idx > 4, zero size, or out-of-bounds is a dynamic server PNG (-28/-115)!
+        if r.big_idx <= 4
+            && r.x >= 0
+            && r.y >= 0
+            && r.w > 0
+            && r.h > 0
+            && (r.x + r.w) <= 255
+            && (r.y + r.h) <= 255
+        {
+            Some(r)
+        } else {
+            None
+        }
     }
 
     /// Resolve a Part (head/body/leg/weapon) + frame slot index -> (img_id, dx, dy, optional Big atlas rect).

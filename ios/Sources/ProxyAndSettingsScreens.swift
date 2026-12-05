@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Tab 3: Proxy Manager Screen (SOCKS5 / HTTP CONNECT + Live Ping Test)
+// MARK: - Tab 3: Authentic ZModForm Proxy Manager (SOCKS5 / HTTP CONNECT + Live Ping)
 
 struct ProxyScreen: View {
     @ObservedObject var bridge: CoreBridge
@@ -19,136 +19,137 @@ struct ProxyScreen: View {
     var body: some View {
         let proxies = bridge.hostState?.proxies ?? []
 
-        NavigationView {
-            List {
-                if proxies.isEmpty {
-                    VStack(alignment: .center, spacing: 10) {
-                        Image(systemName: "lock.shield.fill")
-                            .font(.system(size: 38))
-                            .foregroundColor(.teal)
-                        Text("Chưa có Proxy nào")
-                            .font(.headline)
-                        Text("Thêm Proxy SOCKS5 hoặc HTTP CONNECT để tách IP riêng cho từng nick khi treo nhiều tài khoản.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
-                } else {
-                    ForEach(proxies) { p in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(p.name.isEmpty ? "\(p.host):\(p.port)" : p.name)
-                                    .font(.subheadline.bold())
-                                Text(p.kind_str)
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 2)
-                                    .background(Color.teal.opacity(0.18))
-                                    .foregroundColor(.teal)
-                                    .cornerRadius(4)
-                                Spacer()
-                                Text(p.status)
-                                    .font(.caption2.monospaced())
-                                    .foregroundColor(p.ping >= 0 ? Color.green : Color.secondary)
-                            }
-                            Text("\(p.host):\(p.port)\(p.user.isEmpty ? "" : " · user: \(p.user)")")
-                                .font(.caption.monospaced())
-                                .foregroundColor(.secondary)
-
-                            HStack(spacing: 8) {
-                                Button {
-                                    testingId = p.id
-                                    bridge.testProxyAsync(p.id) { res in
-                                        testingId = nil
-                                        onToast("Proxy \(p.host): \(res)")
-                                    }
-                                } label: {
-                                    Text(testingId == p.id ? "Đang test..." : "Test kết nối")
-                                        .font(.caption2.bold())
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(testingId == p.id)
-
-                                Spacer()
-
-                                Button(role: .destructive) {
-                                    bridge.deleteProxy(p.id)
-                                    onToast("Đã xóa Proxy \(p.host)")
-                                } label: {
-                                    Text("Xóa").font(.caption2.bold())
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
+        VStack(spacing: 6) {
+            HStack {
+                NsoOutlinedLabel(text: "Danh sách Proxy (\(proxies.count))", size: 12, color: NsoPalette.goldTitle)
+                Spacer()
+                NsoCloudButton(title: "+ Thêm Proxy", selected: true, fontSize: 11, height: 25) {
+                    showAddProxy = true
                 }
             }
-            .navigationTitle("Proxy (SOCKS5 / HTTP)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+
+            if proxies.isEmpty {
+                VStack(spacing: 8) {
+                    Spacer()
+                    NsoOutlinedLabel(text: "Chưa cấu hình Proxy nào", size: 12.5, color: NsoPalette.yellowInput)
+                    Text("Gắn Proxy SOCKS5 hoặc HTTP CONNECT riêng cho từng nick để tách IP khi treo nhiều tài khoản.")
+                        .font(.system(size: 11))
+                        .foregroundColor(NsoPalette.creamText)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    NsoCloudButton(title: "+ Thêm Proxy SOCKS5 / HTTP", selected: true, fontSize: 11.5, height: 28) {
                         showAddProxy = true
-                    } label: {
-                        Label("Thêm", systemImage: "plus.circle.fill")
                     }
+                    Spacer()
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(proxies) { p in
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    NsoOutlinedLabel(text: p.name.isEmpty ? "\(p.host):\(p.port)" : p.name, size: 12.5, color: NsoPalette.yellowInput)
+                                    Text(p.kind_str)
+                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(NsoPalette.sectionFill)
+                                        .foregroundColor(.cyan)
+                                        .overlay(Rectangle().stroke(Color.cyan.opacity(0.6), lineWidth: 0.8))
+                                    Spacer()
+                                    NsoOutlinedLabel(
+                                        text: p.status,
+                                        size: 10,
+                                        color: p.ping >= 0 ? NsoPalette.onlineGreen : NsoPalette.mutedCream,
+                                        monospaced: true
+                                    )
+                                }
+                                Text("\(p.host):\(p.port)\(p.user.isEmpty ? "" : " · user: \(p.user)")")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundColor(NsoPalette.creamText)
+
+                                HStack(spacing: 6) {
+                                    NsoCloudButton(
+                                        title: testingId == p.id ? "Đang test..." : "Test Ping",
+                                        selected: false,
+                                        fontSize: 10.5,
+                                        height: 24
+                                    ) {
+                                        guard testingId != p.id else { return }
+                                        testingId = p.id
+                                        bridge.testProxyAsync(p.id) { res in
+                                            testingId = nil
+                                            onToast("Proxy \(p.host): \(res)")
+                                        }
+                                    }
+                                    Spacer()
+                                    NsoCloudButton(
+                                        title: "Xóa",
+                                        selected: false,
+                                        textColor: Color(red: 1.0, green: 0.45, blue: 0.40),
+                                        fontSize: 10.5,
+                                        height: 24
+                                    ) {
+                                        bridge.deleteProxy(p.id)
+                                        onToast("Đã xóa Proxy \(p.host)")
+                                    }
+                                }
+                            }
+                            .padding(8)
+                            .background(NsoPalette.rowFill)
+                            .overlay(Rectangle().stroke(NsoPalette.rowBorder, lineWidth: 1))
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 8)
                 }
             }
         }
-        .navigationViewStyle(.stack)
         .sheet(isPresented: $showAddProxy) {
-            NavigationView {
-                Form {
-                    Section("Thông tin Proxy") {
-                        TextField("Tên gợi nhớ (VD: VNPT 01)", text: $pName)
-                        Picker("Giao thức", selection: $pKind) {
-                            Text("SOCKS5").tag(1)
-                            Text("HTTP CONNECT").tag(2)
+            ZStack {
+                NsoPalette.screenBg.ignoresSafeArea()
+                NsoWoodPanel(titleBadge: "Thêm Proxy Mới", contentPadding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        NsoRecessedInput(placeholder: "Tên gợi nhớ (VD: Proxy VNPT 1)", text: $pName)
+                        HStack(spacing: 6) {
+                            NsoCloudButton(title: "SOCKS5", selected: pKind == 1, fontSize: 11, height: 26, expand: true) { pKind = 1 }
+                            NsoCloudButton(title: "HTTP CONNECT", selected: pKind == 2, fontSize: 11, height: 26, expand: true) { pKind = 2 }
                         }
-                        .pickerStyle(.segmented)
-                        TextField("IP / Domain Proxy", text: $pHost)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        TextField("Port (VD: 1080 / 8080)", text: $pPort)
-                            .keyboardType(.numberPad)
-                        TextField("Username (nếu có)", text: $pUser)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        SecureField("Password (nếu có)", text: $pPass)
-                    }
-                    Section {
-                        Button("Lưu Proxy") {
-                            let h = pHost.trimmingCharacters(in: .whitespaces)
-                            guard !h.isEmpty else { return }
-                            let port = UInt16(pPort) ?? 1080
-                            bridge.addProxy(
-                                name: pName.isEmpty ? "\(h):\(port)" : pName,
-                                kind: UInt8(pKind), host: h, port: port, user: pUser, pass: pPass
-                            )
-                            pName = ""; pHost = ""; pUser = ""; pPass = ""
-                            onToast("Đã thêm Proxy \(h):\(port)")
-                            showAddProxy = false
+                        NsoRecessedInput(placeholder: "IP / Domain Proxy", text: $pHost)
+                        NsoRecessedInput(placeholder: "Port (1080 / 8080)", text: $pPort, keyboard: .numberPad)
+                        NsoRecessedInput(placeholder: "Username (nếu có)", text: $pUser)
+                        NsoRecessedSecureInput(placeholder: "Password (nếu có)", text: $pPass)
+
+                        HStack(spacing: 8) {
+                            NsoCloudButton(title: "Lưu Proxy", selected: true, fontSize: 12, height: 30, expand: true) {
+                                let h = pHost.trimmingCharacters(in: .whitespaces)
+                                guard !h.isEmpty else { return }
+                                let port = UInt16(pPort) ?? 1080
+                                bridge.addProxy(
+                                    name: pName.isEmpty ? "\(h):\(port)" : pName,
+                                    kind: UInt8(pKind), host: h, port: port, user: pUser, pass: pPass
+                                )
+                                pName = ""; pHost = ""; pUser = ""; pPass = ""
+                                onToast("Đã thêm Proxy \(h):\(port)")
+                                showAddProxy = false
+                            }
+                            NsoCloudButton(title: "Đóng", selected: false, fontSize: 12, height: 30, expand: true) {
+                                showAddProxy = false
+                            }
                         }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(pHost.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .padding(.top, 4)
                     }
                 }
-                .navigationTitle("Thêm Proxy")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Đóng") { showAddProxy = false }
-                    }
-                }
+                .padding(12)
             }
+            .preferredColorScheme(.dark)
         }
     }
 }
 
-// MARK: - Tab 4: Settings, Servers Manager & Live System Logs
+// MARK: - Tab 4: Authentic ZModForm Servers, Background Keep-Alive & Socket Logs
 
 struct SettingsScreen: View {
     @ObservedObject var bridge: CoreBridge
@@ -167,124 +168,121 @@ struct SettingsScreen: View {
         let servers = state?.servers ?? []
         let logs = state?.logs ?? []
 
-        NavigationView {
-            Form {
-                Section("Chạy nền & Tiết kiệm pin (iOS)") {
-                    Toggle("Giữ kết nối khi tắt màn hình (Audio im lặng)", isOn: Binding(
+        ScrollView {
+            VStack(spacing: 5) {
+                NsoSectionHeader(title: "Treo nền iOS & Tiết kiệm Pin")
+                NsoEntryRow {
+                    NsoAmberSwitch(isOn: Binding(
                         get: { bgKeeper.isActive },
                         set: { on in
                             bgKeeper.setEnabled(on)
-                            onToast(on ? "Đã BẬT chạy nền khi tắt màn hình" : "Đã TẮT chạy nền")
+                            onToast(on ? "Đã BẬT giữ kết nối nền" : "Đã TẮT giữ nền")
                         }
                     ))
-
-                    Button {
+                    NsoOutlinedLabel(text: "Giữ mạng khi khóa máy (Silent Audio)", size: 11.5, color: .white)
+                    Spacer()
+                }
+                NsoEntryRow {
+                    NsoOutlinedLabel(text: "Tắt sáng màn hình OLED (0 FPS GPU)", size: 11.5, color: .white)
+                    Spacer()
+                    NsoCloudButton(title: "Bật Tối OLED", selected: true, fontSize: 10.5, height: 24) {
                         isSleepOLED = true
-                    } label: {
-                        Label("Bật chế độ màn hình tối OLED (0 FPS)", systemImage: "moon.zzz.fill")
                     }
                 }
 
-                Section {
-                    ForEach(servers) { sv in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(sv.name).font(.subheadline.bold())
-                                Text("\(sv.host):\(sv.port) · type=\(sv.server_type)")
-                                    .font(.caption.monospaced())
-                                    .foregroundColor(.secondary)
+                NsoSectionHeader(title: "Danh sách Máy chủ NSO (\(servers.count))")
+                ForEach(servers) { sv in
+                    NsoEntryRow {
+                        VStack(alignment: .leading, spacing: 2) {
+                            NsoOutlinedLabel(text: sv.name, size: 12, color: NsoPalette.yellowInput)
+                            Text("\(sv.host):\(sv.port)")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(NsoPalette.creamText)
+                        }
+                        Spacer()
+                        if !sv.builtin {
+                            NsoCloudButton(
+                                title: "Xóa",
+                                selected: false,
+                                textColor: Color(red: 1.0, green: 0.45, blue: 0.40),
+                                fontSize: 10,
+                                height: 22
+                            ) {
+                                bridge.deleteServer(sv.id)
+                                onToast("Đã xóa server \(sv.name)")
                             }
-                            Spacer()
-                            if !sv.builtin {
-                                Button(role: .destructive) {
-                                    bridge.deleteServer(sv.id)
-                                    onToast("Đã xóa server \(sv.name)")
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                            } else {
-                                Text("Gốc")
-                                    .font(.caption2)
-                                    .foregroundColor(.secondary)
-                            }
+                        } else {
+                            Text("Gốc")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(NsoPalette.mutedCream)
                         }
                     }
-
-                    Button {
-                        showAddServer = true
-                    } label: {
-                        Label("Thêm Server NSO riêng (IP:Port)", systemImage: "plus.circle")
-                    }
-                } header: {
-                    Text("Danh sách Máy chủ NSO (từ VTServerBootstrap)")
+                }
+                NsoCloudButton(title: "+ Thêm Server Riêng (IP:Port)", selected: false, fontSize: 11, height: 26, expand: true) {
+                    showAddServer = true
                 }
 
-                Section("Nhật ký Socket & Host (\(logs.count))") {
+                NsoSectionHeader(title: "Nhật ký Socket (\(logs.count))")
+                VStack(alignment: .leading, spacing: 3) {
                     if logs.isEmpty {
-                        Text("Chưa có log.").foregroundColor(.secondary)
+                        Text("Chưa có nhật ký kết nối.")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(NsoPalette.mutedCream)
                     } else {
-                        ForEach(Array(logs.reversed().prefix(25).enumerated()), id: \.offset) { _, line in
+                        ForEach(Array(logs.reversed().prefix(20).enumerated()), id: \.offset) { _, line in
                             Text(line)
                                 .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(.primary)
+                                .foregroundColor(NsoPalette.onlineGreen)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(NsoPalette.inputWell)
+                .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
 
-                Section("Thông tin ứng dụng") {
-                    HStack {
-                        Text("Phiên bản")
-                        Spacer()
-                        Text("NSOVTIDOL QLTK v1.3.0 (Blocking TCP + Real Mob/Part Data + Exact HUD)").foregroundColor(.secondary)
-                    }
-                    HStack {
-                        Text("Bản đồ đã đóng gói")
-                        Spacer()
-                        Text("\(state?.map_count ?? 161) map thật từ NSOVTIDOL.jar").foregroundColor(.secondary)
-                    }
+                NsoSectionHeader(title: "Thông tin bản dựng")
+                NsoEntryRow {
+                    NsoOutlinedLabel(text: "NSOVTIDOL QLTK v1.4.0 (Build 7)", size: 11, color: NsoPalette.goldTitle)
+                    Spacer()
+                    Text("\(state?.map_count ?? 161) Map · Full ZMod UI")
+                        .font(.system(size: 10))
+                        .foregroundColor(NsoPalette.creamText)
                 }
             }
-            .navigationTitle("Cài đặt & Server")
-            .navigationBarTitleDisplayMode(.inline)
+            .padding(6)
         }
-        .navigationViewStyle(.stack)
         .sheet(isPresented: $showAddServer) {
-            NavigationView {
-                Form {
-                    Section("Máy chủ mới") {
-                        TextField("Tên Server (VD: Server Lậu 1)", text: $sName)
-                        TextField("IP / Domain", text: $sHost)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        TextField("Port (mặc định 14444)", text: $sPort)
-                            .keyboardType(.numberPad)
-                        TextField("Server Type (mặc định 0)", text: $sType)
-                            .keyboardType(.numberPad)
-                    }
-                    Section {
-                        Button("Lưu máy chủ") {
-                            let h = sHost.trimmingCharacters(in: .whitespaces)
-                            guard !h.isEmpty else { return }
-                            let port = UInt16(sPort) ?? 14444
-                            let st = UInt8(sType) ?? 0
-                            bridge.addServer(name: sName.isEmpty ? h : sName, host: h, port: port, serverType: st)
-                            sName = ""; sHost = ""; sPort = "14444"; sType = "0"
-                            onToast("Đã thêm máy chủ \(h):\(port)")
-                            showAddServer = false
+            ZStack {
+                NsoPalette.screenBg.ignoresSafeArea()
+                NsoWoodPanel(titleBadge: "Thêm Máy Chủ NSO", contentPadding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        NsoRecessedInput(placeholder: "Tên máy chủ (VD: NSO Test)", text: $sName)
+                        NsoRecessedInput(placeholder: "IP hoặc Domain", text: $sHost)
+                        NsoRecessedInput(placeholder: "Port (mặc định 14444)", text: $sPort, keyboard: .numberPad)
+                        NsoRecessedInput(placeholder: "Server Type (mặc định 0)", text: $sType, keyboard: .numberPad)
+
+                        HStack(spacing: 8) {
+                            NsoCloudButton(title: "Lưu Máy Chủ", selected: true, fontSize: 12, height: 30, expand: true) {
+                                let h = sHost.trimmingCharacters(in: .whitespaces)
+                                guard !h.isEmpty else { return }
+                                let port = UInt16(sPort) ?? 14444
+                                let st = UInt8(sType) ?? 0
+                                bridge.addServer(name: sName.isEmpty ? h : sName, host: h, port: port, serverType: st)
+                                sName = ""; sHost = ""; sPort = "14444"; sType = "0"
+                                onToast("Đã thêm máy chủ \(h):\(port)")
+                                showAddServer = false
+                            }
+                            NsoCloudButton(title: "Đóng", selected: false, fontSize: 12, height: 30, expand: true) {
+                                showAddServer = false
+                            }
                         }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(sHost.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
-                .navigationTitle("Thêm máy chủ")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Đóng") { showAddServer = false }
-                    }
-                }
+                .padding(12)
             }
+            .preferredColorScheme(.dark)
         }
     }
 }

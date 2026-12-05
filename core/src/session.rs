@@ -367,7 +367,8 @@ fn queue_missing_part_imgs(
     if part_id < 0 || *budget == 0 {
         return;
     }
-    for slot in [0usize, 1, 2] {
+    for slot in 0usize..=10 {
+        if *budget == 0 { break; }
         if let Some((img_id, _, _, rect)) = db.resolve_part_frame(part_id, slot) {
             if rect.is_none() {
                 queue_missing_small_img(img_id, db, data_root, tracker, replies, budget);
@@ -384,18 +385,19 @@ fn queue_missing_world_assets(
     tracker: &mut AssetFetchTracker,
     replies: &mut Vec<NsoMessage>,
 ) {
-    let mut mob_budget = 10usize;
+    let mut mob_budget = 14usize;
     for m in &w.mobs {
         if mob_budget == 0 { break; }
         if m.template_id < 0 { continue; }
         if !tracker.requested_mobs.insert(m.template_id) { continue; }
         let p0 = data_root.join("cache").join("mob").join(format!("{}_0.png", m.template_id));
-        if p0.exists() { continue; }
+        let need_atlas = (m.template_id >= 98 || m.is_boss) && !db.mob_sprites.contains_key(&m.template_id);
+        if p0.exists() && !need_atlas { continue; }
         mob_budget -= 1;
         replies.push(build_request_mob_data(m.template_id, is_new_proto));
     }
 
-    let mut img_budget = 16usize;
+    let mut img_budget = 48usize;
     for pid in [w.head, w.body_part, w.leg_part, w.weapon_part] {
         queue_missing_part_imgs(pid, db, data_root, tracker, replies, &mut img_budget);
     }
@@ -583,6 +585,7 @@ fn handle_incoming_packet(
 
     // 3. Handle all per-account world & gameplay packets
     let mut should_scan_assets = false;
+    let mut pending_mob_atlas: Option<(i16, crate::gamedata::MobSpriteDef)> = None;
     if let Some(w) = h.worlds.get_mut(&account_id) {
         w.packets_rx += 1;
         match cmd {
@@ -612,6 +615,7 @@ fn handle_incoming_packet(
                                 w.push_log(format!("[CHAR] Nhận {} NV · Tự chọn '{}' Lv.{}", chars.len(), target.name, target.level));
                                 replies.push(build_select_char(&target.name));
                                 global_note = Some(format!("[#{}] Chọn NV {} (Lv.{})", account_id, target.name, target.level));
+                                should_scan_assets = true;
                             }
                         }
                     }
@@ -621,12 +625,15 @@ fn handle_incoming_packet(
                         }
                     }
                     SUB_MOB_DATA => {
-                        if let Some((tid, frames)) = parse_mob_data(payload) {
+                        if let Some((tid, frames, atlas_opt)) = parse_mob_data(payload) {
                             let mob_dir = data_root.join("cache").join("mob");
                             for (idx, png) in frames.iter().enumerate() {
                                 let _ = std::fs::write(mob_dir.join(format!("{}_{}.png", tid, idx)), png);
                             }
-                            w.push_log(format!("[MOB] Đã tải sprite quái #{} ({} khung PNG thật)", tid, frames.len()));
+                            if let Some(atlas) = atlas_opt {
+                                pending_mob_atlas = Some((tid, atlas));
+                            }
+                            w.push_log(format!("[MOB] Đã tải sprite quái #{} ({} PNG thật)", tid, frames.len()));
                         }
                     }
                     _ => {}
@@ -828,16 +835,19 @@ fn handle_incoming_packet(
                 }
             }
             CMD_NPC_CHAT => {
+                // Exact Class_at.java:8116 (CMD 38 = overhead NPC bubble, NEVER a modal dialog!).
+                // Also suppress Teamobi's Avatar Musik / promo spam just like VTMobilePolicy!
                 let mut r = NsoReader::new(payload);
-                let npc_id = r.read_i16().unwrap_or(0) as u8;
+                let npc_id = r.read_i16().unwrap_or(0);
                 let text = r.read_utf().unwrap_or_default();
-                if !text.is_empty() {
-                    w.npc_dialog = Some(NpcDialogState {
-                        npc_id,
-                        title: format!("NPC #{}", npc_id),
-                        text,
-                        options: Vec::new(),
-                    });
+                let low = text.to_lowercase();
+                let is_promo = low.contains("avatar musik")
+                    || low.contains("nơi này có anh")
+                    || low.contains("noi nay co anh")
+                    || low.contains("love is...")
+                    || low.contains("[quảng cáo]");
+                if !text.is_empty() && !is_promo {
+                    w.push_log(format!("[NPC #{}] {}", npc_id, text));
                 }
             }
             CMD_NPC_MENU_OPEN => {
@@ -898,6 +908,9 @@ fn handle_incoming_packet(
         }
     }
 
+    if let Some((tid, atlas)) = pending_mob_atlas {
+        h.gamedata.mob_sprites.insert(tid, atlas);
+    }
     if should_scan_assets {
         if let Some(w_ref) = h.worlds.get(&account_id) {
             queue_missing_world_assets(w_ref, &h.gamedata, data_root, is_new_proto, tracker, &mut replies);

@@ -6,6 +6,7 @@ struct AccountsScreen: View {
     var onToast: (String) -> Void
 
     @State private var filterMode: Int = 0 // 0=All, 1=Online, 2=Offline
+    @State private var addSheetInitialTab: Int = 0
     @State private var showAddSheet = false
     @State private var editingAccount: AccountItemModel? = nil
     @State private var detailAccount: AccountItemModel? = nil
@@ -15,6 +16,8 @@ struct AccountsScreen: View {
     var body: some View {
         let state = bridge.hostState
         let allAccs = state?.accounts ?? []
+        let onlineCount = state?.online_count ?? 0
+        let offlineCount = max(0, allAccs.count - onlineCount)
         let filtered = allAccs.filter { a in
             if filterMode == 1 { return a.isRunning }
             if filterMode == 2 { return !a.isRunning }
@@ -23,131 +26,103 @@ struct AccountsScreen: View {
         let selCount = state?.selected_count ?? 0
         let allSelected = !allAccs.isEmpty && selCount == allAccs.count
 
-        NavigationView {
-            GeometryReader { geo in
-                let isWide = geo.size.width >= 600
-                let columns = isWide
-                    ? [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-                    : [GridItem(.flexible())]
+        GeometryReader { geo in
+            let isWide = geo.size.width >= 580
+            let columns = isWide
+                ? [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                : [GridItem(.flexible())]
 
-                VStack(spacing: 0) {
-                    // Compact Filter & Status Header
-                    VStack(spacing: 8) {
-                        HStack(spacing: 8) {
-                            Picker("Lọc", selection: $filterMode) {
-                                Text("Tất cả (\(allAccs.count))").tag(0)
-                                Text("Online (\(state?.online_count ?? 0))").tag(1)
-                                Text("Offline (\(allAccs.count - (state?.online_count ?? 0)))").tag(2)
-                            }
-                            .pickerStyle(.segmented)
-                        }
-
-                        if !allAccs.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    Button {
-                                        bridge.selectAll(!allSelected)
-                                    } label: {
-                                        Label(allSelected ? "Bỏ tích" : "Tích hết (\(selCount))", systemImage: allSelected ? "checkmark.square.fill" : "square")
-                                            .font(.caption2.bold())
-                                    }
-                                    .buttonStyle(.bordered)
-
-                                    if selCount > 0 {
-                                        Button("▶ Chạy (\(selCount))") {
-                                            let n = bridge.startSelected()
-                                            onToast("Đang kết nối \(n) nick...")
-                                        }
-                                        .font(.caption2.bold())
-                                        .buttonStyle(.borderedProminent)
-                                        .tint(Color.green)
-
-                                        Button("■ Dừng") {
-                                            let n = bridge.stopSelected()
-                                            onToast("Đã dừng \(n) nick")
-                                        }
-                                        .font(.caption2.bold())
-                                        .buttonStyle(.bordered)
-                                        .tint(Color.orange)
-
-                                        Button("Auto Bật") {
-                                            let n = bridge.setAutoSelected(true)
-                                            onToast("Đã bật Auto \(n) nick")
-                                        }
-                                        .font(.caption2.bold())
-                                        .buttonStyle(.bordered)
-
-                                        Button("Auto Tắt") {
-                                            let n = bridge.setAutoSelected(false)
-                                            onToast("Đã tắt Auto \(n) nick")
-                                        }
-                                        .font(.caption2.bold())
-                                        .buttonStyle(.bordered)
-
-                                        Button("Nhóm") {
-                                            showGroupPrompt = true
-                                        }
-                                        .font(.caption2.bold())
-                                        .buttonStyle(.bordered)
-
-                                        Button("Xóa") {
-                                            let n = bridge.deleteSelected()
-                                            onToast("Đã xóa \(n) nick")
-                                        }
-                                        .font(.caption2.bold())
-                                        .buttonStyle(.bordered)
-                                        .tint(Color.red)
-                                    }
-                                }
-                            }
-                        }
+            VStack(spacing: 6) {
+                // Sub-tabs row (`Tất cả | Online | Offline` + `+ Thêm Nick`)
+                HStack(spacing: 5) {
+                    NsoCloudButton(title: "Tất cả (\(allAccs.count))", selected: filterMode == 0, fontSize: 10.5, height: 25, expand: true) {
+                        filterMode = 0
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color(UIColor.secondarySystemBackground))
-
-                    // Account Cards Grid OR Empty State (Zero Fake Demo Accounts!)
-                    if allAccs.isEmpty {
-                        emptyOnboardingView
-                    } else if filtered.isEmpty {
-                        VStack(spacing: 8) {
-                            Spacer()
-                            Text("Không có tài khoản nào trong bộ lọc này.")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                            Spacer()
-                        }
-                    } else {
-                        ScrollView {
-                            LazyVGrid(columns: columns, spacing: 10) {
-                                ForEach(filtered) { acc in
-                                    nickCard(acc: acc)
-                                }
-                            }
-                            .padding(10)
-                        }
+                    NsoCloudButton(title: "Online (\(onlineCount))", selected: filterMode == 1, fontSize: 10.5, height: 25, expand: true) {
+                        filterMode = 1
+                    }
+                    NsoCloudButton(title: "Offline (\(offlineCount))", selected: filterMode == 2, fontSize: 10.5, height: 25, expand: true) {
+                        filterMode = 2
+                    }
+                    NsoCloudButton(title: "+ Thêm", selected: true, fontSize: 11, height: 25) {
+                        editingAccount = nil
+                        addSheetInitialTab = 0
+                        showAddSheet = true
                     }
                 }
-            }
-            .navigationTitle("NSOVTIDOL QLTK")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        editingAccount = nil
-                        showAddSheet = true
-                    } label: {
-                        Label("Thêm", systemImage: "plus.circle.fill")
-                            .font(.subheadline.bold())
+                .padding(.horizontal, 6)
+                .padding(.top, 6)
+
+                // Batch Control Strip (when accounts exist)
+                if !allAccs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            HStack(spacing: 5) {
+                                NsoAmberSwitch(isOn: Binding(
+                                    get: { allSelected },
+                                    set: { bridge.selectAll($0) }
+                                ))
+                                NsoOutlinedLabel(text: "Tích (\(selCount))", size: 10.5, color: NsoPalette.creamText)
+                            }
+                            .padding(.trailing, 4)
+
+                            if selCount > 0 {
+                                NsoCloudButton(title: "▶ Chạy (\(selCount))", selected: true, textColor: NsoPalette.onlineGreen, fontSize: 10.5, height: 24) {
+                                    let n = bridge.startSelected()
+                                    onToast("Đang kết nối \(n) nick...")
+                                }
+                                NsoCloudButton(title: "■ Dừng", selected: false, textColor: .orange, fontSize: 10.5, height: 24) {
+                                    let n = bridge.stopSelected()
+                                    onToast("Đã dừng \(n) nick")
+                                }
+                                NsoCloudButton(title: "Auto Bật", selected: false, fontSize: 10.5, height: 24) {
+                                    let n = bridge.setAutoSelected(true)
+                                    onToast("Đã bật Auto \(n) nick")
+                                }
+                                NsoCloudButton(title: "Auto Tắt", selected: false, fontSize: 10.5, height: 24) {
+                                    let n = bridge.setAutoSelected(false)
+                                    onToast("Đã tắt Auto \(n) nick")
+                                }
+                                NsoCloudButton(title: "Nhóm PT", selected: false, fontSize: 10.5, height: 24) {
+                                    showGroupPrompt = true
+                                }
+                                NsoCloudButton(title: "Xóa", selected: false, textColor: Color(red: 1.0, green: 0.45, blue: 0.40), fontSize: 10.5, height: 24) {
+                                    let n = bridge.deleteSelected()
+                                    onToast("Đã xóa \(n) nick")
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                    }
+                }
+
+                // Account List or Authentic Class_em Onboarding Menu
+                if allAccs.isEmpty {
+                    emptyOnboardingView
+                } else if filtered.isEmpty {
+                    VStack {
+                        Spacer()
+                        NsoOutlinedLabel(text: "Không có tài khoản nào trong mục này.", size: 12, color: NsoPalette.mutedCream)
+                        Spacer()
+                    }
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 7) {
+                            ForEach(filtered) { acc in
+                                nickCard(acc: acc)
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 8)
                     }
                 }
             }
         }
-        .navigationViewStyle(.stack)
         .sheet(isPresented: $showAddSheet) {
             AddEditNickSheet(
                 bridge: bridge,
                 editing: editingAccount,
+                initialTab: addSheetInitialTab,
                 onSaved: { msg in onToast(msg) }
             )
         }
@@ -155,73 +130,82 @@ struct AccountsScreen: View {
             NickDetailSheet(bridge: bridge, accountId: acc.id, onToast: onToast)
         }
         .sheet(isPresented: $showGroupPrompt) {
-            NavigationView {
-                Form {
-                    Section("Đặt tên nhóm cho các nick đã tích") {
-                        TextField("Ví dụ: PT Hang 6x, Nhóm 1...", text: $groupNameDraft)
-                    }
-                    Section {
-                        Button("Áp dụng nhóm") {
-                            let n = bridge.groupSelected(groupNameDraft.trimmingCharacters(in: .whitespaces))
-                            onToast("Đã xếp \(n) nick vào '\(groupNameDraft)'")
-                            showGroupPrompt = false
-                        }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.borderedProminent)
-
-                        Button("Bỏ nhóm", role: .destructive) {
-                            let n = bridge.groupSelected("")
-                            onToast("Đã bỏ nhóm \(n) nick")
-                            showGroupPrompt = false
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                }
-                .navigationTitle("Ghép nhóm PT")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Đóng") { showGroupPrompt = false }
-                    }
-                }
-            }
+            groupAssignSheet
         }
     }
 
+    // Authentic Class_em (`nsovtidol_boot_6.png`) Main Menu style onboarding — zero fake accounts!
     private var emptyOnboardingView: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             Spacer()
-            Image(systemName: "person.badge.plus")
-                .font(.system(size: 48))
-                .foregroundColor(.blue)
-            Text("Chưa có tài khoản nào")
-                .font(.title3.bold())
-            Text("Thêm tài khoản Ninja School Online thật (hoặc nhập hàng loạt user|pass) để kết nối trực tiếp tới 12 máy chủ NSO qua TCP/Proxy.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
+            NsoLogoHeader(scale: 1.15, subtitle: "[Vạn Trần Idol · QLTK Multi-Account]")
 
-            Button {
-                editingAccount = nil
-                showAddSheet = true
-            } label: {
-                Label("Thêm tài khoản thật ngay", systemImage: "plus")
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
+            VStack(spacing: 8) {
+                NsoWoodPanel(contentPadding: 10) {
+                    VStack(spacing: 8) {
+                        NsoOutlinedLabel(text: "Chưa có tài khoản nào trong danh sách", size: 12, color: NsoPalette.goldTitle)
+                        Text("Kết nối TCP trực tiếp tới 12 máy chủ Ninja School Online thật (Kunai, Katana, Bokken, Shuriken, Tessen...).")
+                            .font(.system(size: 11))
+                            .foregroundColor(NsoPalette.creamText)
+                            .multilineTextAlignment(.center)
+
+                        NsoCloudButton(title: "Thêm Tài Khoản Thật", selected: true, fontSize: 12.5, height: 32, expand: true) {
+                            editingAccount = nil
+                            addSheetInitialTab = 0
+                            showAddSheet = true
+                        }
+                        NsoCloudButton(title: "Nhập Hàng Loạt (user|pass)", selected: false, fontSize: 12, height: 30, expand: true) {
+                            editingAccount = nil
+                            addSheetInitialTab = 1
+                            showAddSheet = true
+                        }
+                    }
+                }
             }
-            .buttonStyle(.borderedProminent)
+            .frame(maxWidth: 340)
+            .padding(.horizontal, 16)
             Spacer()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var groupAssignSheet: some View {
+        ZStack {
+            NsoPalette.screenBg.ignoresSafeArea()
+            VStack(spacing: 14) {
+                NsoWoodPanel(titleBadge: "Ghép Nhóm PT", contentPadding: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        NsoSectionHeader(title: "Tên nhóm cho các nick đang tích")
+                        NsoRecessedInput(placeholder: "Ví dụ: PT Hang 6x, Nhóm 1...", text: $groupNameDraft)
+
+                        HStack(spacing: 8) {
+                            NsoCloudButton(title: "Áp dụng nhóm", selected: true, fontSize: 12, height: 30, expand: true) {
+                                let n = bridge.groupSelected(groupNameDraft.trimmingCharacters(in: .whitespaces))
+                                onToast("Đã xếp \(n) nick vào '\(groupNameDraft)'")
+                                showGroupPrompt = false
+                            }
+                            NsoCloudButton(title: "Bỏ nhóm", selected: false, textColor: Color(red: 1.0, green: 0.45, blue: 0.40), fontSize: 12, height: 30, expand: true) {
+                                let n = bridge.groupSelected("")
+                                onToast("Đã bỏ nhóm \(n) nick")
+                                showGroupPrompt = false
+                            }
+                        }
+                        NsoCloudButton(title: "Đóng", selected: false, fontSize: 12, height: 28, expand: true) {
+                            showGroupPrompt = false
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 
     private func phaseColor(_ phase: String) -> Color {
         switch phase {
-        case "IN_GAME": return Color.green
-        case "CHAR_SELECT", "AUTH", "CONNECTING": return Color.orange
-        case "ERROR": return Color.red
-        default: return Color.gray
+        case "IN_GAME": return NsoPalette.onlineGreen
+        case "CHAR_SELECT", "AUTH", "CONNECTING": return NsoPalette.yellowInput
+        case "ERROR": return Color(red: 1.0, green: 0.38, blue: 0.34)
+        default: return NsoPalette.mutedCream
         }
     }
 
@@ -238,104 +222,121 @@ struct AccountsScreen: View {
 
     private func nickCard(acc: AccountItemModel) -> some View {
         let pCol = phaseColor(acc.phase)
-        let hpRatio = max(0, min(1, Double(acc.hp) / Double(max(1, acc.max_hp))))
-        let mpRatio = max(0, min(1, Double(acc.mp) / Double(max(1, acc.max_mp))))
+        let hpRatio = max(0, min(1, CGFloat(acc.hp) / CGFloat(max(1, acc.max_hp))))
+        let mpRatio = max(0, min(1, CGFloat(acc.mp) / CGFloat(max(1, acc.max_mp))))
 
-        return VStack(alignment: .leading, spacing: 7) {
-            // Row 1: Checkbox + Status Dot + User + Badges
+        return VStack(alignment: .leading, spacing: 6) {
+            // Row 1: Amber Switch + Status Dot + Character/Username + Lv + Phase Badge
             HStack(spacing: 6) {
-                Button {
-                    bridge.setSelect(acc.id, !acc.selected)
-                } label: {
-                    Image(systemName: acc.selected ? "checkmark.square.fill" : "square")
-                        .foregroundColor(acc.selected ? Color.blue : Color.gray)
-                        .font(.title3)
-                }
-                .buttonStyle(.plain)
+                NsoAmberSwitch(isOn: Binding(
+                    get: { acc.selected },
+                    set: { bridge.setSelect(acc.id, $0) }
+                ))
 
                 Circle().fill(pCol).frame(width: 8, height: 8)
 
-                Text(acc.char.isEmpty ? acc.user : acc.char)
-                    .font(.subheadline.bold())
-                    .lineLimit(1)
+                NsoOutlinedLabel(
+                    text: acc.char.isEmpty ? acc.user : acc.char,
+                    size: 13,
+                    color: acc.phase == "IN_GAME" ? NsoPalette.yellowInput : .white
+                )
+                .lineLimit(1)
 
                 if acc.lv > 0 {
-                    Text("Lv.\(acc.lv)")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(.orange)
+                    NsoOutlinedLabel(text: "Lv.\(acc.lv)", size: 11, color: NsoPalette.goldTitle, monospaced: true)
                 }
 
                 Spacer(minLength: 2)
 
                 Text(phaseLabel(acc.phase))
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(pCol.opacity(0.18))
+                    .background(NsoPalette.badgeWood)
                     .foregroundColor(pCol)
-                    .cornerRadius(4)
+                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(pCol.opacity(0.7), lineWidth: 1))
+                    .cornerRadius(3)
             }
 
-            // Row 2: Server · Version · Proxy · Group
-            HStack(spacing: 6) {
+            // Row 2: Server · Protocol · Group · Proxy
+            HStack(spacing: 5) {
                 Text("\(acc.user) · \(acc.server_name) (v\(acc.ver))")
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(NsoPalette.creamText)
                     .lineLimit(1)
                 Spacer(minLength: 2)
                 if !acc.group.isEmpty {
                     Text(acc.group)
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Color.purple.opacity(0.18))
-                        .foregroundColor(.purple)
-                        .cornerRadius(4)
+                        .background(NsoPalette.sectionFill)
+                        .foregroundColor(NsoPalette.goldTitle)
+                        .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 0.8))
                 }
                 if acc.proxy_id > 0 {
                     Text(acc.proxy_name)
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Color.teal.opacity(0.18))
-                        .foregroundColor(.teal)
-                        .cornerRadius(4)
+                        .background(NsoPalette.sectionFill)
+                        .foregroundColor(.cyan)
+                        .overlay(Rectangle().stroke(Color.cyan.opacity(0.6), lineWidth: 0.8))
                 }
             }
 
-            // Row 3: Live HP / MP Bars + Map/Zone/Yen (when online) OR Live Status Message
+            // Row 3: Authentic NSO Red HP & Blue MP Pixel Bars + Map/Zone/Yen
             if acc.phase == "IN_GAME" {
                 HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ProgressView(value: hpRatio).tint(Color.red)
-                        Text("HP \(acc.hp)/\(acc.max_hp)").font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary)
+                    GeometryReader { barGeo in
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(Color.black.opacity(0.75))
+                            Rectangle().fill(Color(red: 0.88, green: 0.06, blue: 0.10))
+                                .frame(width: barGeo.size.width * hpRatio)
+                            NsoOutlinedLabel(text: "HP \(acc.hp)/\(acc.max_hp)", size: 9, color: .white, monospaced: true)
+                                .padding(.leading, 4)
+                        }
+                        .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 0.8))
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        ProgressView(value: mpRatio).tint(Color.blue)
-                        Text("MP \(acc.mp)/\(acc.max_mp)").font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary)
+                    .frame(height: 13)
+
+                    GeometryReader { barGeo in
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(Color.black.opacity(0.75))
+                            Rectangle().fill(Color(red: 0.05, green: 0.38, blue: 0.92))
+                                .frame(width: barGeo.size.width * mpRatio)
+                            NsoOutlinedLabel(text: "MP \(acc.mp)/\(acc.max_mp)", size: 9, color: .white, monospaced: true)
+                                .padding(.leading, 4)
+                        }
+                        .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 0.8))
                     }
+                    .frame(height: 13)
                 }
+
                 HStack {
-                    Text("\(acc.map_name) · Khu \(acc.zone)")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.primary)
+                    NsoOutlinedLabel(text: "\(acc.map_name) [\(acc.map_id)] · K\(acc.zone)", size: 10.5, color: NsoPalette.creamText)
                         .lineLimit(1)
                     Spacer()
-                    Text("\(acc.yen) Yên · \(acc.xu) Xu")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.orange)
+                    NsoOutlinedLabel(text: "\(acc.yen) Yên · \(acc.xu) Xu", size: 10, color: NsoPalette.goldTitle, monospaced: true)
                         .lineLimit(1)
                 }
             } else {
                 Text(acc.status)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(acc.phase == "ERROR" ? Color.red : Color.secondary)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundColor(acc.phase == "ERROR" ? Color(red: 1.0, green: 0.45, blue: 0.40) : NsoPalette.mutedCream)
                     .lineLimit(2)
             }
 
-            // Row 4: 4 Clean Equal Action Buttons
-            HStack(spacing: 6) {
-                Button {
+            // Row 4: 4 Authentic Cloud Action Buttons (`hd/btnl.png` & `hd/btnlf.png`)
+            HStack(spacing: 5) {
+                NsoCloudButton(
+                    title: acc.isRunning ? "■ Dừng" : "▶ Chạy",
+                    selected: false,
+                    textColor: acc.isRunning ? .orange : NsoPalette.onlineGreen,
+                    fontSize: 10.5,
+                    height: 26,
+                    expand: true
+                ) {
                     if acc.isRunning {
                         bridge.stopAccount(acc.id)
                         onToast("Đã dừng \(acc.user)")
@@ -343,62 +344,56 @@ struct AccountsScreen: View {
                         bridge.startAccount(acc.id)
                         onToast("Đang kết nối \(acc.user)...")
                     }
-                } label: {
-                    Text(acc.isRunning ? "■ Dừng" : "▶ Chạy")
-                        .font(.caption2.bold())
-                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
-                .tint(acc.isRunning ? Color.orange : Color.green)
 
-                Button {
+                NsoCloudButton(
+                    title: acc.auto ? "Auto: BẬT" : "Auto: TẮT",
+                    selected: acc.auto,
+                    fontSize: 10.5,
+                    height: 26,
+                    expand: true
+                ) {
                     bridge.toggleAuto(acc.id)
-                } label: {
-                    Text(acc.auto ? "Auto: ON" : "Auto: OFF")
-                        .font(.caption2.bold())
-                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
-                .tint(acc.auto ? Color.blue : Color.gray)
 
-                Button {
+                NsoCloudButton(
+                    title: "Cài đặt",
+                    selected: false,
+                    fontSize: 10.5,
+                    height: 26
+                ) {
                     detailAccount = acc
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.caption)
-                        .frame(width: 28)
                 }
-                .buttonStyle(.bordered)
 
-                Button {
+                NsoCloudButton(
+                    title: "Vào Game",
+                    selected: true,
+                    fontSize: 10.5,
+                    height: 26,
+                    expand: true
+                ) {
                     if !acc.isRunning {
                         bridge.startAccount(acc.id)
                     }
                     bridge.openViewer(accountId: acc.id)
-                } label: {
-                    Text("Xem Game")
-                        .font(.caption2.bold())
-                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.indigo)
             }
         }
-        .padding(11)
-        .background(Color(UIColor.secondarySystemBackground))
-        .cornerRadius(12)
+        .padding(8)
+        .background(acc.selected ? NsoPalette.rowFocusFill : NsoPalette.rowFill)
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(acc.selected ? Color.blue : Color.gray.opacity(0.22), lineWidth: acc.selected ? 1.5 : 1)
+            Rectangle()
+                .stroke(acc.selected ? NsoPalette.rowFocusBorder : NsoPalette.rowBorder, lineWidth: acc.selected ? 1.5 : 1)
         )
     }
 }
 
-// MARK: - Add / Edit / Bulk Import Nick Sheet
+// MARK: - Authentic Class_ff (`nso_2_login_scr.png`) Login / Add / Bulk Import Sheet
 
 struct AddEditNickSheet: View {
     @ObservedObject var bridge: CoreBridge
     let editing: AccountItemModel?
+    var initialTab: Int = 0
     var onSaved: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -416,56 +411,158 @@ struct AddEditNickSheet: View {
     var body: some View {
         let servers = bridge.hostState?.servers ?? []
         let proxies = bridge.hostState?.proxies ?? []
+        let selectedServer = servers.first(where: { $0.id == serverId })
 
-        NavigationView {
-            Form {
-                if editing == nil {
-                    Picker("Chế độ", selection: $tab) {
-                        Text("Thêm 1 nick").tag(0)
-                        Text("Nhập hàng loạt").tag(1)
-                    }
-                    .pickerStyle(.segmented)
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VStack(spacing: 8) {
+                // Top Class_ff Header (`[Vạn Trần Idol]` + `2.5.1`)
+                HStack {
+                    NsoOutlinedLabel(text: "[Vạn Trần Idol]", size: 12, color: NsoPalette.yellowInput)
+                    Spacer()
+                    Text(verIdx == 0 ? "1.8.8" : (verIdx == 1 ? "2.1.7" : "2.5.1"))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.gray)
                 }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
 
-                if tab == 0 {
-                    Section("Tài khoản NSO thật") {
-                        TextField("Tài khoản (Username)", text: $user)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        SecureField(editing != nil ? "Mật khẩu mới (để trống nếu giữ nguyên)" : "Mật khẩu (Password)", text: $pass)
-                        TextField("Tên nhân vật (tự chọn nếu để trống)", text: $charName)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        TextField("Nhóm PT (tùy chọn)", text: $groupName)
-                    }
-
-                    Section("Máy chủ & Proxy") {
-                        Picker("Máy chủ", selection: $serverId) {
-                            ForEach(servers) { s in
-                                Text("\(s.name) (\(s.host):\(s.port))").tag(s.id)
-                            }
-                        }
-                        Picker("Giao thức", selection: $verIdx) {
-                            Text("188 (1.8.8)").tag(0)
-                            Text("217 (2.1.7)").tag(1)
-                            Text("251 (2.5.1)").tag(2)
-                        }
-                        .pickerStyle(.segmented)
-
-                        Picker("Proxy", selection: $proxyId) {
-                            Text("Kết nối trực tiếp").tag(UInt32(0))
-                            ForEach(proxies) { p in
-                                Text("\(p.name) (\(p.kind_str) \(p.host):\(p.port))").tag(p.id)
-                            }
-                        }
+                ScrollView {
+                    VStack(spacing: 10) {
+                        // Official Ninja School Online Logo (`u/nso_logo.png`) right above the silver-cornered login box!
+                        NsoLogoHeader(scale: 1.05)
+                            .padding(.top, 2)
 
                         if editing == nil {
-                            Toggle("Kết nối Server ngay sau khi lưu", isOn: $startNow)
+                            HStack(spacing: 8) {
+                                NsoCloudButton(title: "Thêm 1 Nick", selected: tab == 0, fontSize: 11.5, height: 27, expand: true) {
+                                    tab = 0
+                                }
+                                NsoCloudButton(title: "Nhập Hàng Loạt", selected: tab == 1, fontSize: 11.5, height: 27, expand: true) {
+                                    tab = 1
+                                }
+                            }
+                            .frame(maxWidth: 380)
                         }
-                    }
 
-                    Section {
-                        Button {
+                        // Exact Silver-Cornered Class_ff Login Panel (`hd/bd0.png` + `hd/bd1.png`)
+                        NsoWoodPanel(titleBadge: editing != nil ? "Sửa Tài Khoản #\(editing!.id)" : nil, contentPadding: 12) {
+                            if tab == 0 {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    NsoRecessedInput(placeholder: "Tài khoản (Username)", text: $user)
+                                    NsoRecessedSecureInput(
+                                        placeholder: editing != nil ? "Mật khẩu mới (để trống = giữ cũ)" : "Mật khẩu (Password)",
+                                        text: $pass
+                                    )
+                                    NsoRecessedInput(placeholder: "Tên nhân vật (để trống = tự chọn)", text: $charName)
+                                    NsoRecessedInput(placeholder: "Nhóm PT (tùy chọn, VD: Nhóm 1)", text: $groupName)
+
+                                    NsoSectionHeader(title: "Máy chủ & Giao thức")
+
+                                    // Server Menu Picker styled as Cloud Row
+                                    NsoEntryRow {
+                                        NsoOutlinedLabel(text: "Máy chủ", size: 12, color: .white)
+                                        Spacer()
+                                        Menu {
+                                            ForEach(servers) { s in
+                                                Button("\(s.name) (\(s.host):\(s.port))") {
+                                                    serverId = s.id
+                                                }
+                                            }
+                                        } label: {
+                                            NsoOutlinedLabel(
+                                                text: "\(selectedServer?.name ?? "Kunai") ▾",
+                                                size: 11.5,
+                                                color: NsoPalette.yellowInput
+                                            )
+                                            .padding(.horizontal, 12)
+                                            .frame(height: 24)
+                                            .background(NsoCloudBg(selected: false))
+                                        }
+                                    }
+
+                                    // Version Cloud Buttons
+                                    NsoEntryRow {
+                                        NsoOutlinedLabel(text: "Phiên bản", size: 12, color: .white)
+                                        Spacer()
+                                        HStack(spacing: 4) {
+                                            NsoCloudButton(title: "1.8.8", selected: verIdx == 0, fontSize: 10.5, height: 23) { verIdx = 0 }
+                                            NsoCloudButton(title: "2.1.7", selected: verIdx == 1, fontSize: 10.5, height: 23) { verIdx = 1 }
+                                            NsoCloudButton(title: "2.5.1", selected: verIdx == 2, fontSize: 10.5, height: 23) { verIdx = 2 }
+                                        }
+                                    }
+
+                                    // Proxy Menu Picker
+                                    NsoEntryRow {
+                                        NsoOutlinedLabel(text: "Proxy", size: 12, color: .white)
+                                        Spacer()
+                                        Menu {
+                                            Button("Kết nối trực tiếp") { proxyId = 0 }
+                                            ForEach(proxies) { p in
+                                                Button("\(p.name) (\(p.kind_str))") { proxyId = p.id }
+                                            }
+                                        } label: {
+                                            let pLabel = proxies.first(where: { $0.id == proxyId })?.name ?? "Trực tiếp"
+                                            NsoOutlinedLabel(text: "\(pLabel) ▾", size: 11, color: .white)
+                                                .padding(.horizontal, 10)
+                                                .frame(height: 24)
+                                                .background(NsoCloudBg(selected: false))
+                                        }
+                                    }
+
+                                    if editing == nil {
+                                        NsoEntryRow {
+                                            NsoAmberSwitch(isOn: $startNow)
+                                            NsoOutlinedLabel(text: "Kết nối vào Server ngay sau khi OK", size: 11.5, color: .white)
+                                        }
+                                    }
+                                }
+                            } else {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    NsoEntryRow {
+                                        NsoOutlinedLabel(text: "Máy chủ", size: 12, color: .white)
+                                        Spacer()
+                                        Menu {
+                                            ForEach(servers) { s in
+                                                Button("\(s.name) (\(s.host))") { serverId = s.id }
+                                            }
+                                        } label: {
+                                            NsoOutlinedLabel(text: "\(selectedServer?.name ?? "Kunai") ▾", size: 11.5, color: NsoPalette.yellowInput)
+                                                .padding(.horizontal, 12)
+                                                .frame(height: 24)
+                                                .background(NsoCloudBg(selected: false))
+                                        }
+                                    }
+                                    NsoSectionHeader(title: "Mỗi dòng 1 nick: user|pass hoặc user|pass|tenNV")
+                                    TextEditor(text: $bulkText)
+                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                        .foregroundColor(NsoPalette.yellowInput)
+                                        .frame(minHeight: 135)
+                                        .padding(6)
+                                        .background(NsoPalette.inputWell)
+                                        .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
+                                }
+                            }
+                        }
+                        .frame(maxWidth: 380)
+                    }
+                    .padding(.horizontal, 14)
+                }
+
+                // Exact Class_ff Bottom-Left & Bottom-Right Cloud Buttons (`Đóng` & `OK`)!
+                HStack {
+                    NsoCloudButton(title: "Đóng", selected: false, fontSize: 12, height: 30) {
+                        dismiss()
+                    }
+                    Spacer()
+                    NsoCloudButton(
+                        title: tab == 0 ? "OK" : "Nhập Danh Sách",
+                        selected: true,
+                        fontSize: 12.5,
+                        height: 30
+                    ) {
+                        if tab == 0 {
                             let u = user.trimmingCharacters(in: .whitespaces)
                             guard !u.isEmpty else { return }
                             if let ed = editing {
@@ -480,71 +577,41 @@ struct AddEditNickSheet: View {
                                     serverId: serverId, verIdx: UInt8(verIdx), proxyId: proxyId,
                                     group: groupName, startNow: startNow
                                 )
-                                onSaved(startNow ? "Đã thêm & đang kết nối \(u)..." : "Đã thêm \(u)")
+                                onSaved(startNow ? "Đang đăng nhập \(u)..." : "Đã lưu \(u)")
                             }
                             dismiss()
-                        } label: {
-                            Text(editing != nil ? "Lưu thay đổi" : (startNow ? "Lưu & Kết nối ngay" : "Lưu tài khoản"))
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(user.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                } else {
-                    Section("Mặc định cho danh sách") {
-                        Picker("Máy chủ", selection: $serverId) {
-                            ForEach(servers) { s in
-                                Text("\(s.name) (\(s.host):\(s.port))").tag(s.id)
-                            }
-                        }
-                        Picker("Giao thức", selection: $verIdx) {
-                            Text("188").tag(0); Text("217").tag(1); Text("251").tag(2)
-                        }
-                        .pickerStyle(.segmented)
-                    }
-
-                    Section("Mỗi dòng 1 nick: user|pass hoặc user|pass|tenNV") {
-                        TextEditor(text: $bulkText)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(minHeight: 140)
-                        Button {
-                            let n = bridge.bulkImport(bulkText, serverId: serverId, verIdx: UInt8(verIdx))
-                            onSaved("Đã nhập thành công \(n) tài khoản!")
+                        } else {
+                            let raw = bulkText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !raw.isEmpty else { return }
+                            let n = bridge.bulkImport(raw, serverId: serverId, verIdx: UInt8(verIdx))
+                            onSaved("Đã nhập \(n) tài khoản!")
                             dismiss()
-                        } label: {
-                            Text("Nhập danh sách")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(bulkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
             }
-            .navigationTitle(editing != nil ? "Sửa TK #\(editing!.id)" : "Thêm tài khoản")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Đóng") { dismiss() }
-                }
-            }
-            .onAppear {
-                if let ed = editing {
-                    user = ed.user
-                    charName = ed.char
-                    serverId = ed.server_id
-                    verIdx = ed.ver_idx
-                    proxyId = ed.proxy_id
-                    groupName = ed.group
-                } else if let first = servers.first {
-                    serverId = first.id
-                }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            tab = initialTab
+            if let ed = editing {
+                tab = 0
+                user = ed.user
+                charName = ed.char
+                serverId = ed.server_id
+                verIdx = ed.ver_idx
+                proxyId = ed.proxy_id
+                groupName = ed.group
+            } else if let first = servers.first {
+                serverId = first.id
             }
         }
     }
 }
 
-// MARK: - Per-Nick Detail & Settings Sheet (NickScreen equivalent)
+// MARK: - Per-Nick ZModForm Setup Sheet
 
 struct NickDetailSheet: View {
     @ObservedObject var bridge: CoreBridge
@@ -560,110 +627,143 @@ struct NickDetailSheet: View {
     var body: some View {
         let acc = bridge.hostState?.accounts.first(where: { $0.id == accountId })
 
-        NavigationView {
-            Form {
-                if let a = acc {
-                    Section("Trạng thái trực tiếp") {
-                        HStack {
-                            Text("Tài khoản").foregroundColor(.secondary)
-                            Spacer()
-                            Text("\(a.user) · \(a.server_name) (v\(a.ver))").bold()
-                        }
-                        HStack {
-                            Text("Trạng thái").foregroundColor(.secondary)
-                            Spacer()
-                            Text(a.status).foregroundColor(a.phase == "IN_GAME" ? Color.green : Color.orange)
-                        }
-                        HStack {
-                            Text("Mạng / Gói tin").foregroundColor(.secondary)
-                            Spacer()
-                            Text("Ping \(a.ping >= 0 ? "\(a.ping)ms" : "—") · RX \(a.rx) · \(a.proxy_name)").font(.caption.monospaced())
-                        }
-                        HStack(spacing: 10) {
-                            Button(a.isRunning ? "■ Dừng kết nối" : "▶ Kết nối ngay") {
-                                if a.isRunning { bridge.stopAccount(a.id) } else { bridge.startAccount(a.id) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(a.isRunning ? Color.orange : Color.green)
-                            .frame(maxWidth: .infinity)
+        ZStack {
+            NsoPalette.screenBg.ignoresSafeArea()
 
-                            Button("Mở Game") {
-                                dismiss()
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                    bridge.openViewer(accountId: a.id)
+            VStack(spacing: 8) {
+                NsoWoodPanel(titleBadge: acc != nil ? "Cài Đặt · \(acc!.user)" : "Cài Đặt Nick", contentPadding: 10) {
+                    if let a = acc {
+                        VStack(spacing: 8) {
+                            ScrollView {
+                                VStack(spacing: 5) {
+                                    NsoSectionHeader(title: "Trạng thái phiên kết nối")
+                                    NsoEntryRow {
+                                        NsoOutlinedLabel(text: "\(a.server_name) (v\(a.ver)) · \(a.proxy_name)", size: 11.5, color: NsoPalette.creamText)
+                                        Spacer()
+                                        NsoOutlinedLabel(text: a.ping >= 0 ? "\(a.ping)ms" : "—", size: 11, color: NsoPalette.yellowInput, monospaced: true)
+                                    }
+                                    NsoEntryRow {
+                                        Text(a.status)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundColor(a.phase == "IN_GAME" ? NsoPalette.onlineGreen : NsoPalette.yellowInput)
+                                    }
+
+                                    HStack(spacing: 6) {
+                                        NsoCloudButton(
+                                            title: a.isRunning ? "■ Dừng Kết Nối" : "▶ Kết Nối Ngay",
+                                            selected: false,
+                                            textColor: a.isRunning ? .orange : NsoPalette.onlineGreen,
+                                            fontSize: 11.5,
+                                            height: 28,
+                                            expand: true
+                                        ) {
+                                            if a.isRunning { bridge.stopAccount(a.id) } else { bridge.startAccount(a.id) }
+                                        }
+                                        NsoCloudButton(title: "Vào Màn Game", selected: true, fontSize: 11.5, height: 28, expand: true) {
+                                            dismiss()
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                                bridge.openViewer(accountId: a.id)
+                                            }
+                                        }
+                                    }
+
+                                    NsoSectionHeader(title: "Cấu hình Auto riêng (ZTrainSetup)")
+
+                                    NsoEntryRow {
+                                        NsoOutlinedLabel(text: "Map train", size: 12, color: .white)
+                                        Spacer()
+                                        NsoCloudButton(title: "\(localCfg.map_id) · \(NsoMapEntry.shortName(localCfg.map_id)) >", selected: false, fontSize: 11, height: 24) {
+                                            showMapPicker = true
+                                        }
+                                    }
+                                    NsoEntryRow {
+                                        NsoOutlinedLabel(text: "Khu train", size: 12, color: .white)
+                                        Spacer()
+                                        HStack(spacing: 5) {
+                                            NsoCloudButton(title: "-", fontSize: 12, height: 23) { localCfg.zone_id = max(0, localCfg.zone_id - 1) }
+                                            NsoOutlinedLabel(text: localCfg.zone_id == 0 ? "Tự do" : "Khu \(localCfg.zone_id)", size: 11.5, color: NsoPalette.yellowInput, monospaced: true)
+                                                .frame(minWidth: 52)
+                                            NsoCloudButton(title: "+", fontSize: 12, height: 23) { localCfg.zone_id = min(29, localCfg.zone_id + 1) }
+                                        }
+                                    }
+                                    NsoEntryRow {
+                                        NsoOutlinedLabel(text: "Bơm HP < \(localCfg.hp_min)%", size: 12, color: .white)
+                                        Spacer()
+                                        HStack(spacing: 4) {
+                                            NsoCloudButton(title: "-5%", fontSize: 10.5, height: 23) { localCfg.hp_min = max(5, localCfg.hp_min - 5) }
+                                            NsoCloudButton(title: "+5%", fontSize: 10.5, height: 23) { localCfg.hp_min = min(95, localCfg.hp_min + 5) }
+                                        }
+                                    }
+                                    NsoEntryRow {
+                                        NsoOutlinedLabel(text: "Bơm MP < \(localCfg.mp_min)%", size: 12, color: .white)
+                                        Spacer()
+                                        HStack(spacing: 4) {
+                                            NsoCloudButton(title: "-5%", fontSize: 10.5, height: 23) { localCfg.mp_min = max(5, localCfg.mp_min - 5) }
+                                            NsoCloudButton(title: "+5%", fontSize: 10.5, height: 23) { localCfg.mp_min = min(95, localCfg.mp_min + 5) }
+                                        }
+                                    }
+
+                                    nsoFlagRow("Tự tàn sát quái", bit: 0)
+                                    nsoFlagRow("Tự bơm HP / MP", bit: 1)
+                                    nsoFlagRow("Goback quay lại khi chết", bit: 2)
+                                    nsoFlagRow("Tự nhặt vật phẩm", bit: 3)
+                                    nsoFlagRow("Quạt tự chia lượt Buff", bit: 6)
+                                    nsoFlagRow("Tự kết nối lại (Reconnect)", bit: 12)
+
+                                    NsoSectionHeader(title: "Tài khoản")
+                                    HStack(spacing: 6) {
+                                        NsoCloudButton(title: "Sửa TK / Server / Proxy", selected: false, fontSize: 11, height: 27, expand: true) {
+                                            showEditSheet = true
+                                        }
+                                        NsoCloudButton(title: "Xóa TK", selected: false, textColor: Color(red: 1.0, green: 0.45, blue: 0.40), fontSize: 11, height: 27) {
+                                            bridge.deleteAccount(a.id)
+                                            onToast("Đã xóa \(a.user)")
+                                            dismiss()
+                                        }
+                                    }
                                 }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color.indigo)
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
 
-                    Section("Cấu hình Auto riêng cho nick này") {
-                        Stepper("Bơm HP < \(localCfg.hp_min)%", value: $localCfg.hp_min, in: 5...95, step: 5)
-                        Stepper("Bơm MP < \(localCfg.mp_min)%", value: $localCfg.mp_min, in: 5...95, step: 5)
-                        Button {
-                            showMapPicker = true
-                        } label: {
-                            HStack {
-                                Text("Map Train").foregroundColor(.primary)
-                                Spacer()
-                                Text(NsoMapEntry.displayName(localCfg.map_id)).foregroundColor(.blue)
+                            // ZModForm 2-Button Footer (`Lưu cấu hình` | `Đóng`)
+                            HStack(spacing: 8) {
+                                NsoCloudButton(title: "Lưu Cấu Hình", selected: true, fontSize: 12, height: 30, expand: true) {
+                                    bridge.saveAccountConfig(id: a.id, cfg: localCfg)
+                                    onToast("Đã lưu cấu hình cho \(a.user)")
+                                    dismiss()
+                                }
+                                NsoCloudButton(title: "Đóng", selected: false, fontSize: 12, height: 30, expand: true) {
+                                    dismiss()
+                                }
                             }
                         }
-                        Stepper("Khu: \(localCfg.zone_id == 0 ? "Tự do" : "Khu \(localCfg.zone_id)")", value: $localCfg.zone_id, in: 0...29)
-                        Toggle("Tự tàn sát (ZTrainSetup)", isOn: flagBinding(0))
-                        Toggle("Tự bơm HP/MP", isOn: flagBinding(1))
-                        Toggle("Goback quay lại khi chết", isOn: flagBinding(2))
-                        Toggle("Tự nhặt đồ", isOn: flagBinding(3))
-                        Toggle("Quạt tự Buff", isOn: flagBinding(6))
-                        Toggle("Auto Reconnect", isOn: flagBinding(12))
-
-                        Button("Lưu cấu hình riêng") {
-                            bridge.saveAccountConfig(id: a.id, cfg: localCfg)
-                            onToast("Đã lưu cấu hình riêng cho \(a.user)")
-                        }
-                        .frame(maxWidth: .infinity)
-                        .buttonStyle(.borderedProminent)
-                    }
-
-                    Section {
-                        Button("Chỉnh sửa thông tin đăng nhập / Server / Proxy") {
-                            showEditSheet = true
-                        }
-                        Button("Xóa tài khoản này", role: .destructive) {
-                            bridge.deleteAccount(a.id)
-                            onToast("Đã xóa \(a.user)")
-                            dismiss()
-                        }
                     }
                 }
+                .padding(8)
             }
-            .navigationTitle(acc != nil ? "Chi tiết #\(acc!.id)" : "Chi tiết")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Đóng") { dismiss() }
-                }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            if !loaded, let a = acc {
+                localCfg = a.cfg
+                loaded = true
             }
-            .onAppear {
-                if !loaded, let a = acc {
-                    localCfg = a.cfg
-                    loaded = true
-                }
-            }
-            .sheet(isPresented: $showEditSheet) {
-                AddEditNickSheet(bridge: bridge, editing: acc, onSaved: onToast)
-            }
-            .sheet(isPresented: $showMapPicker) {
-                MapPickerSheet(selectedMapId: $localCfg.map_id)
-            }
+        }
+        .sheet(isPresented: $showEditSheet) {
+            AddEditNickSheet(bridge: bridge, editing: acc, onSaved: onToast)
+        }
+        .sheet(isPresented: $showMapPicker) {
+            MapPickerSheet(selectedMapId: $localCfg.map_id)
         }
     }
 
-    private func flagBinding(_ bit: Int) -> Binding<Bool> {
-        Binding(
-            get: { localCfg.hasFlag(bit) },
-            set: { localCfg.setFlag(bit, $0) }
-        )
+    private func nsoFlagRow(_ label: String, bit: Int) -> some View {
+        NsoEntryRow {
+            NsoAmberSwitch(isOn: Binding(
+                get: { localCfg.hasFlag(bit) },
+                set: { localCfg.setFlag(bit, $0) }
+            ))
+            NsoOutlinedLabel(text: label, size: 12, color: .white)
+            Spacer()
+        }
     }
 }

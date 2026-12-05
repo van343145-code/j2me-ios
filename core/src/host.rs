@@ -728,14 +728,16 @@ impl HostRuntime {
         push_part_set_json(&mut o, db, w.head, w.body_part, w.leg_part, w.weapon_part, cf_idx);
         o.push_str("},");
 
-        // Char slots
+        // Char slots (with real PartInfo for authentic Class_ei Character Select!)
         o.push_str("\"char_slots\":[");
         for (i, c) in w.char_slots.iter().enumerate() {
             if i > 0 { o.push(','); }
             o.push_str(&format!(
-                "{{\"name\":\"{}\",\"sect\":\"{}\",\"lv\":{},\"gender\":{},\"head\":{}}}",
+                "{{\"name\":\"{}\",\"sect\":\"{}\",\"lv\":{},\"gender\":{},\"head\":{},\"parts\":",
                 json_escape(&c.name), json_escape(&c.sect), c.level, c.gender, c.head
             ));
+            push_part_set_json(&mut o, db, c.head, c.body, c.leg, c.weapon, 0);
+            o.push('}');
         }
 
         // Waypoints
@@ -745,15 +747,35 @@ impl HostRuntime {
             o.push_str(&format!("{{\"min_x\":{},\"min_y\":{},\"max_x\":{},\"max_y\":{}}}", wp.min_x, wp.min_y, wp.max_x, wp.max_y));
         }
 
-        // Mobs with REAL Vietnamese names from vMap!
+        // Mobs with REAL Vietnamese names from vMap + exact Class_ci atlas sub-rects when present!
         o.push_str("],\"mobs\":[");
+        let anim_tick = (w.move_sync_div as usize) / 3;
         for (i, m) in w.mobs.iter().enumerate() {
             if i > 0 { o.push(','); }
             let mname = db.mob_name(m.template_id);
             o.push_str(&format!(
-                "{{\"id\":{},\"tid\":{},\"name\":\"{}\",\"hp\":{},\"max_hp\":{},\"lv\":{},\"x\":{},\"y\":{},\"status\":{},\"is_boss\":{}}}",
-                m.id, m.template_id, json_escape(&mname), m.hp, m.max_hp, m.level, m.x, m.y, m.status, m.is_boss
+                "{{\"id\":{},\"tid\":{},\"name\":\"{}\",\"hp\":{},\"max_hp\":{},\"lv\":{},\"x\":{},\"y\":{},\"status\":{},\"lvl_boss\":{},\"is_boss\":{},\"f\":",
+                m.id, m.template_id, json_escape(&mname), m.hp, m.max_hp, m.level, m.x, m.y, m.status, m.level_boss, m.is_boss
             ));
+            if let Some(def) = db.mob_sprites.get(&m.template_id) {
+                if !def.frames.is_empty() {
+                    let fidx = (anim_tick + m.id as usize) % def.frames.len();
+                    o.push('[');
+                    for (si, sr) in def.frames[fidx].iter().enumerate() {
+                        if si > 0 { o.push(','); }
+                        o.push_str(&format!(
+                            "{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"dx\":{},\"dy\":{}}}",
+                            sr.x, sr.y, sr.w, sr.h, sr.dx, sr.dy
+                        ));
+                    }
+                    o.push(']');
+                } else {
+                    o.push_str("null");
+                }
+            } else {
+                o.push_str("null");
+            }
+            o.push('}');
         }
 
         // NPCs with REAL Vietnamese names & real PartInfo from vMap!

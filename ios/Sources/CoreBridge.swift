@@ -152,6 +152,7 @@ struct ViewerCharSlotModel: Codable, Identifiable {
     let lv: Int
     let gender: Int
     let head: Int
+    let parts: PartSetModel?
 }
 
 struct ViewerWaypointModel: Codable {
@@ -159,6 +160,15 @@ struct ViewerWaypointModel: Codable {
     let min_y: Int
     let max_x: Int
     let max_y: Int
+}
+
+struct MobSubRectModel: Codable {
+    let x: Int
+    let y: Int
+    let w: Int
+    let h: Int
+    let dx: Int
+    let dy: Int
 }
 
 struct ViewerMobModel: Codable, Identifiable {
@@ -172,6 +182,8 @@ struct ViewerMobModel: Codable, Identifiable {
     let y: Int
     let status: Int
     let is_boss: Bool
+    let lvl_boss: Int
+    let f: [MobSubRectModel]?
 }
 
 struct ViewerNpcModel: Codable, Identifiable {
@@ -325,6 +337,13 @@ struct NsoMapEntry: Identifiable {
     static func displayName(_ mapId: Int) -> String {
         if let f = popular.first(where: { $0.id == mapId }) {
             return "\(f.name) (Map \(mapId))"
+        }
+        return "Map \(mapId)"
+    }
+
+    static func shortName(_ mapId: Int) -> String {
+        if let f = popular.first(where: { $0.id == mapId }) {
+            return f.name
         }
         return "Map \(mapId)"
     }

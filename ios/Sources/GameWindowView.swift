@@ -20,7 +20,7 @@ final class NsoAssetCache {
         let key = "full_\(name)"
         if let c = slicedImages[key] { return c }
         guard let cg = uiImage(name)?.cgImage else { return nil }
-        let im = Image(decorative: cg, scale: 1.0)
+        let im = Image(decorative: cg, scale: 1.0).interpolation(.none)
         slicedImages[key] = im
         return im
     }
@@ -29,7 +29,7 @@ final class NsoAssetCache {
         if let c = slicedImages[cacheKey] { return c }
         guard let cg = uiImage(sheetName)?.cgImage,
               let sub = cg.cropping(to: rect) else { return nil }
-        let im = Image(decorative: sub, scale: 1.0)
+        let im = Image(decorative: sub, scale: 1.0).interpolation(.none)
         slicedImages[cacheKey] = im
         return im
     }
@@ -51,7 +51,7 @@ final class NsoAssetCache {
         let y = (index - 1) * 24
         guard y + 24 <= cg.height else { return nil }
         guard let sub = cg.cropping(to: CGRect(x: 0, y: y, width: 24, height: 24)) else { return nil }
-        let im = Image(decorative: sub, scale: 1.0)
+        let im = Image(decorative: sub, scale: 1.0).interpolation(.none)
         slicedImages[key] = im
         return im
     }
@@ -198,7 +198,6 @@ struct GameWindowView: View {
             ZStack {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
                     Canvas { context, size in
-                        context.interpolation = .none
                         guard let s = snap, let a = current else { return }
                         renderGameWorld(
                             context: &context,
@@ -339,12 +338,11 @@ struct GameWindowView: View {
                                     Button {
                                         bridge.control("skill", arg: Int32(a.sel_skill))
                                     } label: {
-                                        let skIdx = abs(a.sel_skill) % 5
                                         ZStack {
                                             if let big = NsoAssetCache.shared.uiImage("btnlBig0") {
                                                 Image(uiImage: big).interpolation(.none).resizable().frame(width: 48, height: 48)
                                             }
-                                            if let icon = NsoAssetCache.shared.cropUIImage("big4", rect: skillIconRects[skIdx], cacheKey: "sk_\(skIdx)") {
+                                            if let icon = NsoAssetCache.shared.cropUIImage("big4", rect: skillIconRects[abs(a.sel_skill) % 5], cacheKey: "sk_\(abs(a.sel_skill) % 5)") {
                                                 Image(uiImage: icon).interpolation(.none).resizable().frame(width: 24, height: 24)
                                             }
                                         }
@@ -404,8 +402,7 @@ struct GameWindowView: View {
         let vh = size.height / zoom
 
         // Draw World Layer at crisp zoomed pixel-art coordinates
-        context.drawLayer { world in
-            world.interpolation = .none
+        context.drawLayer { (world: inout GraphicsContext) in
             world.scaleBy(x: zoom, y: zoom)
 
             guard let map = mapData else { return }
@@ -580,7 +577,7 @@ struct GameWindowView: View {
         if !flip {
             context.draw(image, in: rect)
         } else {
-            context.drawLayer { layer in
+            context.drawLayer { (layer: inout GraphicsContext) in
                 layer.translateBy(x: rect.origin.x + rect.width, y: rect.origin.y)
                 layer.scaleBy(x: -1, y: 1)
                 layer.draw(image, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))

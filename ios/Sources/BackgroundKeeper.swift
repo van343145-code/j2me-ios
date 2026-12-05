@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import AVFoundation
 
 /// Keeps TCP sockets and Rust headless sessions alive in background / lock screen

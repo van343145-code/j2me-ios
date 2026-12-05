@@ -44,7 +44,14 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build | tee xcodebuild.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" || true
+          if ! grep -q "BUILD SUCCEEDED" xcodebuild.log; then
+            echo "=== XCODEBUILD ERRORS ==="
+            grep -E "error:|fatal error:|Undefined symbols" xcodebuild.log | head -n 40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
 
       - name: Ad-hoc Sign & Package NSOVTIDOL-QLTK.ipa
         run: |

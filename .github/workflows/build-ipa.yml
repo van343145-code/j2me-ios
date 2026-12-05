@@ -2,7 +2,7 @@ name: Build iOS IPA (NSOVTIDOL QLTK)
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, nsovtidol-qltk-ios ]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
         run: |
           brew install xcodegen
 
-      - name: Generate Xcode Project & Build Unsigned .app
+      - name: Generate Xcode Project & Build .app (ARM64)
         working-directory: ios
         run: |
           xcodegen generate
@@ -46,27 +46,30 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package NSOVTIDOL-QLTK-unsigned.ipa
+      - name: Ad-hoc Sign & Package NSOVTIDOL-QLTK.ipa
         run: |
           mkdir -p dist/Payload
           cp -R ios/build/Build/Products/Release-iphoneos/NSOVTIDOLQLTK.app dist/Payload/
+          codesign --force --deep --sign - dist/Payload/NSOVTIDOLQLTK.app
           cd dist
-          zip -qry NSOVTIDOL-QLTK-unsigned.ipa Payload
-          ls -lh NSOVTIDOL-QLTK-unsigned.ipa
+          zip -qry NSOVTIDOL-QLTK.ipa Payload
+          ls -lh NSOVTIDOL-QLTK.ipa
 
       - name: Upload .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NSOVTIDOL-QLTK-unsigned-ipa
-          path: dist/NSOVTIDOL-QLTK-unsigned.ipa
+          name: NSOVTIDOL-QLTK-ipa
+          path: dist/NSOVTIDOL-QLTK.ipa
 
       - name: Publish Direct Download Release (.ipa)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete latest-ipa --yes || true
-          git tag -f latest-ipa
-          git push -f origin latest-ipa
-          gh release create latest-ipa dist/NSOVTIDOL-QLTK-unsigned.ipa \
-            --title "NSOVTIDOL QLTK iOS (.ipa)" \
-            --notes "Bản build tự động mới nhất cho iOS 15+ (TrollStore / Sideloadly / AltStore)."
+          TAG="nsovtidol-qltk-v0.1.0"
+          gh release delete "$TAG" --yes || true
+          git tag -f "$TAG"
+          git push -f origin "$TAG"
+          gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
+            --prerelease \
+            --title "NSOVTIDOL QLTK iOS v0.1.0 (.ipa)" \
+            --notes "Bản build tự động cho iOS 15+ (hỗ trợ TrollStore / Sideloadly / AltStore). 2 Tab: Tài khoản (tích chọn đồng bộ 10 TK) & Chức năng Auto + Cửa sổ game ảnh thật từ NSOVTIDOL.jar."

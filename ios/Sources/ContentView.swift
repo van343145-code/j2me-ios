@@ -37,13 +37,13 @@ struct ContentView: View {
                         .frame(width: 8, height: 8)
 
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("NSO Rust iOS · QLTK v3.0")
+                        Text("NSO iOS Gốc (Rust) · QLTK v3.1")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(NsoPalette.yellowInput)
                             .lineLimit(1)
                         Text(viewedAcc != nil
-                             ? "\(viewedAcc!.char.isEmpty ? viewedAcc!.user : viewedAcc!.char) · \(viewedAcc!.server_name) · Online \(onlineCount)/\(totalCount)"
-                             : "100% Rust Core · Online \(onlineCount)/\(totalCount) · \(isUiHidden0Fps ? "0 FPS" : "30 FPS")")
+                             ? "\(viewedAcc!.char.isEmpty ? viewedAcc!.user : viewedAcc!.char) · \(viewedAcc!.server_name) · \(viewedAcc!.phase) · \(isUiHidden0Fps ? "0 FPS" : "30 FPS")"
+                             : "iOS Gốc 100% Rust · Online \(onlineCount)/\(totalCount) · \(isUiHidden0Fps ? "0 FPS" : "30 FPS")")
                             .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundColor(Color(red: 0.62, green: 0.70, blue: 0.80))
                             .lineLimit(1)
@@ -52,7 +52,7 @@ struct ContentView: View {
                     Spacer(minLength: 4)
 
                     NsoCloudButton(
-                        title: isUiHidden0Fps ? "▶ Hiện UI" : "Ẩn 0 FPS",
+                        title: isUiHidden0Fps ? "▶ Xem Game" : "Ẩn UI 0 FPS",
                         selected: isUiHidden0Fps,
                         textColor: isUiHidden0Fps ? NsoPalette.onlineGreen : NsoPalette.yellowInput,
                         fontSize: 10.5,
@@ -60,7 +60,7 @@ struct ContentView: View {
                     ) {
                         isUiHidden0Fps.toggle()
                         bridge.isHeadlessUiHidden = isUiHidden0Fps
-                        flashToast(isUiHidden0Fps ? "Đã ẩn UI -> 0 FPS GPU (Rust TCP vẫn chạy 100%)" : "Đã bật lại khung hình Rust 30 FPS")
+                        flashToast(isUiHidden0Fps ? "Đã ẩn UI -> 0 FPS GPU (Đăng nhập / Auto / ReLogin vẫn chạy 100%)" : "Đã hiện lại UI iOS Gốc Rust (30 FPS)")
                     }
 
                     NsoCloudButton(
@@ -270,12 +270,19 @@ struct ContentView: View {
                     NsoCloudButton(title: "Ẩn UI · 0 FPS", selected: true, fontSize: 11, height: 26) {
                         bridge.closeFullscreenToPortrait()
                         isUiHidden0Fps = true
+                        bridge.isHeadlessUiHidden = true
+                        flashToast("Đã ẩn UI -> 0 FPS GPU (Đăng nhập / Auto / ReLogin vẫn chạy 100%)")
                     }
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
             }
             .preferredColorScheme(.dark)
+        }
+        .onChange(of: bridge.isHeadlessUiHidden) { hidden in
+            if isUiHidden0Fps != hidden {
+                isUiHidden0Fps = hidden
+            }
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true

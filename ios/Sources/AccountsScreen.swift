@@ -13,9 +13,17 @@ struct AccountsScreen: View {
     @State private var showGroupPrompt = false
     @State private var groupNameDraft = "Nhóm 1"
 
+    // MainForm QLTK Quick Auto-Login fields (nhập TK / MK / Server -> tự Login ở UI Xem Game iOS Gốc Rust!)
+    @State private var quickUser = ""
+    @State private var quickPass = ""
+    @State private var quickServerId: UInt32 = 1
+    @State private var quickVerIdx: Int = 2
+    @State private var showQuickLoginBox = true
+
     var body: some View {
         let state = bridge.hostState
         let allAccs = state?.accounts ?? []
+        let servers = state?.servers ?? []
         let onlineCount = state?.online_count ?? 0
         let offlineCount = max(0, allAccs.count - onlineCount)
         let filtered = allAccs.filter { a in
@@ -25,6 +33,7 @@ struct AccountsScreen: View {
         }
         let selCount = state?.selected_count ?? 0
         let allSelected = !allAccs.isEmpty && selCount == allAccs.count
+        let selServer = servers.first(where: { $0.id == quickServerId }) ?? servers.first
 
         GeometryReader { geo in
             let isWide = geo.size.width >= 580
@@ -33,7 +42,116 @@ struct AccountsScreen: View {
                 : [GridItem(.flexible())]
 
             VStack(spacing: 6) {
-                // Sub-tabs row (`Tất cả | Online | Offline` + `+ Thêm Nick`) — hidden during clean `real_1_menu.png` onboarding!
+                // MARK: MainForm QLTK Quick Login Bar (Nhập TK / MK / Server -> Tự Login ở UI Game iOS Gốc Rust!)
+                VStack(spacing: 5) {
+                    HStack(spacing: 6) {
+                        NsoOutlinedLabel(
+                            text: "ĐĂNG NHẬP NHANH (QLTK → UI iOS GỐC RUST)",
+                            size: 10,
+                            color: NsoPalette.yellowInput
+                        )
+                        Spacer()
+                        NsoCloudButton(
+                            title: showQuickLoginBox ? "Thu gọn ▲" : "Mở Form ▼",
+                            selected: false,
+                            fontSize: 9.5,
+                            height: 20
+                        ) {
+                            showQuickLoginBox.toggle()
+                        }
+                    }
+
+                    if showQuickLoginBox {
+                        HStack(spacing: 5) {
+                            TextField("Tài khoản (TK)", text: $quickUser)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(NsoPalette.yellowInput)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5)
+                                .background(NsoPalette.inputWell)
+                                .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
+
+                            SecureField("Mật khẩu (MK)", text: $quickPass)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(NsoPalette.yellowInput)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5)
+                                .background(NsoPalette.inputWell)
+                                .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
+                        }
+
+                        HStack(spacing: 5) {
+                            Menu {
+                                ForEach(servers) { s in
+                                    Button("\(s.name) (\(s.host):\(s.port))") {
+                                        quickServerId = s.id
+                                    }
+                                }
+                            } label: {
+                                NsoOutlinedLabel(
+                                    text: "SV: \(selServer?.name ?? "Kunai") ▾",
+                                    size: 10.5,
+                                    color: NsoPalette.yellowInput
+                                )
+                                .padding(.horizontal, 8)
+                                .frame(height: 25)
+                                .background(NsoCloudBg(selected: false))
+                            }
+
+                            Menu {
+                                Button("v1.8.8") { quickVerIdx = 0 }
+                                Button("v2.1.7") { quickVerIdx = 1 }
+                                Button("v2.5.1") { quickVerIdx = 2 }
+                            } label: {
+                                NsoOutlinedLabel(
+                                    text: quickVerIdx == 0 ? "1.8.8 ▾" : (quickVerIdx == 1 ? "2.1.7 ▾" : "2.5.1 ▾"),
+                                    size: 10.5,
+                                    color: .white
+                                )
+                                .padding(.horizontal, 7)
+                                .frame(height: 25)
+                                .background(NsoCloudBg(selected: false))
+                            }
+
+                            Spacer(minLength: 2)
+
+                            NsoCloudButton(
+                                title: "▶ Đăng nhập",
+                                selected: true,
+                                textColor: NsoPalette.onlineGreen,
+                                fontSize: 11,
+                                height: 25
+                            ) {
+                                let u = quickUser.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !u.isEmpty else {
+                                    onToast("Nhập tài khoản (TK) trước khi đăng nhập!")
+                                    return
+                                }
+                                let sid = selServer?.id ?? quickServerId
+                                let id = bridge.quickLoginFromMainForm(
+                                    user: u,
+                                    pass: quickPass,
+                                    serverId: sid,
+                                    verIdx: UInt8(quickVerIdx)
+                                )
+                                if id > 0 {
+                                    onToast("Đang tự đăng nhập \(u) vào \(selServer?.name ?? "Server") trên UI iOS Gốc...")
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(7)
+                .background(NsoPalette.rowFill)
+                .overlay(Rectangle().stroke(NsoPalette.goldTitle.opacity(0.65), lineWidth: 1))
+                .padding(.horizontal, 6)
+                .padding(.top, 5)
+
+                // Sub-tabs row (`Tất cả | Online | Offline` + `+ Thêm Nick`)
                 if !allAccs.isEmpty {
                     HStack(spacing: 5) {
                         NsoCloudButton(title: "Tất cả (\(allAccs.count))", selected: filterMode == 0, fontSize: 10.5, height: 25, expand: true) {
@@ -52,11 +170,10 @@ struct AccountsScreen: View {
                         }
                     }
                     .padding(.horizontal, 6)
-                    .padding(.top, 6)
                 }
 
-                // Live Headless 0 FPS Status Strip inside QLTK whenever accounts are running with UI Game hidden!
-                if onlineCount > 0 && !bridge.isViewerPresented {
+                // Live Headless 0 FPS Status Strip inside QLTK only when UI is actually hidden!
+                if onlineCount > 0 && bridge.isHeadlessUiHidden {
                     HStack(spacing: 6) {
                         Circle().fill(NsoPalette.onlineGreen).frame(width: 7, height: 7)
                         NsoOutlinedLabel(
@@ -67,7 +184,7 @@ struct AccountsScreen: View {
                         .lineLimit(1)
                         Spacer()
                         NsoCloudButton(title: "Hiện Game", selected: true, fontSize: 10, height: 22) {
-                            bridge.resumeGameUi()
+                            bridge.isHeadlessUiHidden = false
                         }
                     }
                     .padding(.horizontal, 8)
@@ -162,40 +279,29 @@ struct AccountsScreen: View {
         }
     }
 
-    // Exact `real_1_menu.png` (`Class_em`) Main Menu style over Kojin scenery — zero fake accounts!
     private var emptyOnboardingView: some View {
-        VStack(spacing: 10) {
-            Spacer()
-            NsoLogoHeader(scale: 1.25, subtitle: "[Vạn Trần Idol · NSOVTIDOL QLTK]")
+        ScrollView {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    NsoCloudButton(title: "+ Nhập Hàng Loạt", selected: false, fontSize: 10.5, height: 27, expand: true) {
+                        editingAccount = nil
+                        addSheetInitialTab = 1
+                        showAddSheet = true
+                    }
+                    NsoCloudButton(title: "Xem Map Offline", selected: false, fontSize: 10.5, height: 27, expand: true) {
+                        bridge.openOfflineMapViewer(mapId: 10)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
 
-            VStack(spacing: 6) {
-                NsoMenuPlateButton(title: "Thêm Tài Khoản Thật", highlighted: true) {
-                    editingAccount = nil
-                    addSheetInitialTab = 0
-                    showAddSheet = true
-                }
-                NsoMenuPlateButton(title: "Nhập Hàng Loạt (user|pass)", highlighted: false) {
-                    editingAccount = nil
-                    addSheetInitialTab = 1
-                    showAddSheet = true
-                }
-                NsoMenuPlateButton(title: "Xem 161 Map Thật (Offline)", highlighted: false) {
-                    bridge.openOfflineMapViewer(mapId: 10)
-                }
-                NsoMenuPlateButton(title: "Xem Đền Orochi [Map 58]", highlighted: false) {
-                    bridge.openOfflineMapViewer(mapId: 58)
-                }
+                Text("Nhập TK / MK / Máy chủ ở khung trên rồi bấm [▶ Đăng nhập]: khung Game iOS Gốc (Rust) sẽ tự điền TK/MK, tự kết nối Server, chọn nhân vật và vào game. Bấm [Ẩn UI 0 FPS] ở góc trên bất cứ lúc nào — mọi kết nối & Auto vẫn chạy ngầm 100%.")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(NsoPalette.creamText)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
             }
-            .frame(maxWidth: 260)
-            .padding(.horizontal, 16)
-
-            Text("Kết nối TCP trực tiếp tới 12 máy chủ NSO thật · 548 asset 4x Retina HD bản iOS gốc · Tắt/Ẩn UI 0 FPS vẫn chạy ngầm")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundColor(NsoPalette.creamText)
-                .shadow(color: .black, radius: 0, x: 1, y: 1)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-            Spacer()
         }
     }
 

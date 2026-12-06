@@ -409,7 +409,14 @@ pub extern "C" fn nso_ios_free_buf(ptr: *mut u8, len: u32) {
 
 #[no_mangle]
 pub extern "C" fn nso_ios_touch(event_kind: u8, lx: i16, ly: i16) {
-    if let Ok(mut rt) = host().lock() {
-        crate::ios_renderer::handle_ios_touch(&mut rt, event_kind, lx, ly);
+    let shared = host();
+    let effect = shared
+        .lock()
+        .map(|mut rt| crate::ios_renderer::handle_ios_touch(&mut rt, event_kind, lx, ly))
+        .unwrap_or(crate::ios_renderer::IosTouchEffect::None);
+    match effect {
+        crate::ios_renderer::IosTouchEffect::StartAccount(aid) => HostRuntime::start_account(&shared, aid),
+        crate::ios_renderer::IosTouchEffect::ReloginAccount(aid) => HostRuntime::relogin_account(&shared, aid),
+        crate::ios_renderer::IosTouchEffect::None => {}
     }
 }

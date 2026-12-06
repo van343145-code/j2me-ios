@@ -489,14 +489,9 @@ final class CoreBridge: ObservableObject {
         isViewerPresented = true
         rescheduleHostTimer()
         refreshHost()
-        refreshViewer()
-        viewerTimer?.invalidate()
-        viewerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            self?.refreshViewer()
-        }
     }
 
-    /// Tắt / Ẩn UI Xem Game về 0 FPS GPU mà phiên game & kết nối TCP bên dưới vẫn hoạt động 100%!
+    /// Tắt / Ẩn UI Xem Game về TRUE 0 FPS GPU mà đăng nhập / chọn nhân vật / Auto / ReLogin / TCP Rust vẫn chạy 100%!
     func hideGameUiToHeadless() {
         nso_viewer_set_input(0, false, false)
         viewerTimer?.invalidate()
@@ -504,7 +499,6 @@ final class CoreBridge: ObservableObject {
         isHeadlessUiHidden = true
         isViewerPresented = false
         viewerScene = nil
-        nso_viewer_bind(0)
         rescheduleHostTimer()
         refreshHost()
     }
@@ -520,7 +514,9 @@ final class CoreBridge: ObservableObject {
         if let online = hostState?.accounts.first(where: { $0.isRunning }) ?? hostState?.accounts.first {
             openViewer(accountId: online.id)
         } else {
-            openOfflineMapViewer(mapId: 10)
+            isHeadlessUiHidden = false
+            rescheduleHostTimer()
+            refreshHost()
         }
     }
 
@@ -580,8 +576,47 @@ final class CoreBridge: ObservableObject {
                 }
             }
         }
+        if id > 0 {
+            lastViewedAccountId = id
+            nso_viewer_bind(id)
+        }
         refreshHost()
         return id
+    }
+
+    /// Nhập TK / MK / Server ngay tại MainForm QLTK -> tự điền & tự đăng nhập vào UI Xem Game iOS Gốc (Rust)!
+    @discardableResult
+    func quickLoginFromMainForm(user: String, pass: String, serverId: UInt32, verIdx: UInt8) -> UInt32 {
+        let trimmedUser = user.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedUser.isEmpty else { return 0 }
+        if let existing = hostState?.accounts.first(where: { $0.user.caseInsensitiveCompare(trimmedUser) == .orderedSame }) {
+            updateAccount(
+                id: existing.id,
+                user: trimmedUser,
+                pass: pass,
+                charName: existing.char,
+                serverId: serverId,
+                verIdx: verIdx,
+                proxyId: existing.proxy_id,
+                group: existing.group
+            )
+            lastViewedAccountId = existing.id
+            nso_viewer_bind(existing.id)
+            nso_account_start(existing.id)
+            refreshHost()
+            return existing.id
+        } else {
+            return addAccount(
+                user: trimmedUser,
+                pass: pass,
+                charName: "",
+                serverId: serverId,
+                verIdx: verIdx,
+                proxyId: 0,
+                group: "",
+                startNow: true
+            )
+        }
     }
 
     func updateAccount(
@@ -609,9 +644,19 @@ final class CoreBridge: ObservableObject {
         return n
     }
 
-    func startAccount(_ id: UInt32) { nso_account_start(id); refreshHost() }
+    func startAccount(_ id: UInt32) {
+        lastViewedAccountId = id
+        nso_viewer_bind(id)
+        nso_account_start(id)
+        refreshHost()
+    }
     func stopAccount(_ id: UInt32) { nso_account_stop(id); refreshHost() }
-    func reloginAccount(_ id: UInt32) { nso_account_relogin(id); refreshHost() }
+    func reloginAccount(_ id: UInt32) {
+        lastViewedAccountId = id
+        nso_viewer_bind(id)
+        nso_account_relogin(id)
+        refreshHost()
+    }
     func toggleAuto(_ id: UInt32) { nso_account_toggle_auto(id); refreshHost() }
     func setSelect(_ id: UInt32, _ selected: Bool) { nso_account_set_select(id, selected); refreshHost() }
     func selectAll(_ selected: Bool) { nso_accounts_select_all(selected); refreshHost() }

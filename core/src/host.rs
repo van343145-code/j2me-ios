@@ -284,6 +284,17 @@ impl HostRuntime {
             h.next_gen += 1;
             h.session_gens.insert(account_id, g);
             h.action_queues.remove(&account_id);
+            // Automatically hook the newly started account into the Official Pure-Rust iOS Game Viewer!
+            if h.viewed_account_id.is_none() || h.viewed_account_id == Some(PREVIEW_ACCOUNT_ID) {
+                h.viewed_account_id = Some(account_id);
+            }
+            if h.viewed_account_id == Some(account_id) {
+                h.ios_ui.screen_mode = crate::ios_renderer::IosScreenMode::Auto;
+            }
+            if let Some(w) = h.worlds.get_mut(&account_id) {
+                w.phase = SessionPhase::Connecting;
+                w.status_text = "Đang kết nối máy chủ...".into();
+            }
             (g, if was_running { 2 } else { 0 })
         };
         if delay_secs > 0 {
@@ -454,6 +465,14 @@ impl HostRuntime {
 
     pub fn bind_viewer(&mut self, account_id: Option<u32>) {
         self.viewed_account_id = account_id;
+        self.ios_ui.cam_initialized = false;
+        self.ios_ui.show_bag = false;
+        self.ios_ui.show_game_menu = false;
+        if let Some(id) = account_id {
+            if id != PREVIEW_ACCOUNT_ID {
+                self.ios_ui.screen_mode = crate::ios_renderer::IosScreenMode::Auto;
+            }
+        }
     }
 
     /// Exact verified `(tile_id, bg_id)` metadata matching `NSOVTIDOL-v1.0.18.jar` renders.

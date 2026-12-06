@@ -1,14 +1,19 @@
 import SwiftUI
 import UIKit
 
+/// Portrait-First Split-Screen QLTK + 100% Pure-Rust Original TeaMobi iOS 4x Retina HD Viewport!
+/// - Top: Live Pure-Rust CoreGraphics game canvas (`IosRustRenderRepresentable`, 0% Swift game logic)
+///        collapsible to a 44pt 0-FPS GPU bar OR expandable to Fullscreen!
+/// - Bottom: Multi-account QLTK + Ultra-light Rust CMD + Full 15-Module NSOVTIDOL Auto Setup + Proxy + Server!
 struct ContentView: View {
     @StateObject private var bridge = CoreBridge()
     @StateObject private var bgKeeper = BackgroundKeeper()
 
-    /// `nil` = Exact `real_1_menu.png` (`Class_em`) Main Menu over live Kojin scenery!
-    /// `0` = Tài khoản, `1` = Auto Setup (VTninjaPro), `2` = Proxy, `3` = Server & Nhật ký
-    @State private var activePanel: Int? = nil
-    @State private var showQuickLoginSheet = false
+    /// 0 = Tài khoản QLTK, 4 = CMD Rust, 1 = Auto Setup (15 modules), 2 = Proxy, 3 = Server & Log
+    @State private var activePanel: Int = 0
+    @State private var showQuickAddSheet = false
+    @State private var isUiHidden0Fps = false
+    @State private var isExpandedViewport = false
     @State private var isSleepOLED = false
     @State private var toastMsg: String?
 
@@ -17,238 +22,195 @@ struct ContentView: View {
         let accounts = state?.accounts ?? []
         let onlineCount = state?.online_count ?? 0
         let totalCount = accounts.count
-        let firstServer = state?.servers.first
-        let serverLabel = firstServer?.name ?? "Kunai"
-        let serverIp = firstServer != nil ? "\(firstServer!.host):\(firstServer!.port)" : "nj4.teamobi.com:14444"
+        let viewedAcc = accounts.first(where: { $0.id == state?.viewed_id })
+            ?? accounts.first(where: { $0.isRunning })
 
         ZStack {
-            // Official 4x Retina iOS HD Animated Làng Kojin Sky + Sun + Clouds + Mountains + Rolling Hills!
-            // Paused to true 0 FPS GPU whenever OLED / Headless Sleep is active!
-            NsoScenicBackdrop(bgId: 0, scrollSpeed: 10.0, dimOpacity: activePanel == nil ? 0.0 : 0.16, paused: isSleepOLED)
+            Color(red: 0.043, green: 0.055, blue: 0.078)
+                .ignoresSafeArea()
 
-            if activePanel == nil {
-                // MARK: - Official Ninja School iOS 4x HD Main Menu connected to QLTK & 0 FPS Headless Mode!
-                VStack(spacing: 0) {
-                    ZStack(alignment: .top) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                NsoPixelText(
-                                    text: "NSO iOS HD - QLTK v2.1.0",
-                                    font: .tahoma7White,
-                                    outline: .tahoma7Black,
-                                    scale: 1.05
-                                )
-                                NsoPixelText(
-                                    text: "Server: \(serverIp) (Online: \(onlineCount)/\(totalCount))",
-                                    font: .tahoma7White,
-                                    outline: .tahoma7Black,
-                                    scale: 0.95
-                                )
-                            }
-                            Spacer()
-                        }
+            VStack(spacing: 0) {
+                // MARK: 1. Compact Portrait Header Bar
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(onlineCount > 0 ? NsoPalette.onlineGreen : Color.gray)
+                        .frame(width: 8, height: 8)
 
-                        NsoPixelText(
-                            text: "[Vạn Trần Idol]",
-                            font: .tahoma7bBlue,
-                            outline: .tahoma7Black,
-                            scale: 1.15,
-                            fallbackColor: .cyan
-                        )
-                        .padding(.top, 1)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 6)
-
-                    // Live 0 FPS Headless Running Banner whenever accounts are active while Game UI is hidden!
-                    if onlineCount > 0 && !bridge.isViewerPresented {
-                        HStack(spacing: 8) {
-                            Circle().fill(NsoPalette.onlineGreen).frame(width: 8, height: 8)
-                            NsoOutlinedLabel(
-                                text: "Đang chạy ngầm \(onlineCount) nick · UI Game: ẨN (0 FPS)",
-                                size: 11,
-                                color: NsoPalette.yellowInput
-                            )
-                            Spacer()
-                            NsoCloudButton(title: "Hiện UI Game", selected: true, fontSize: 10.5, height: 24) {
-                                bridge.resumeGameUi()
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(NsoPalette.dwBtnFill.opacity(0.92))
-                        .overlay(Rectangle().stroke(NsoPalette.onlineGreen.opacity(0.75), lineWidth: 1))
-                        .padding(.horizontal, 10)
-                        .padding(.top, 6)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("NSO Rust iOS · QLTK v3.0")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(NsoPalette.yellowInput)
+                            .lineLimit(1)
+                        Text(viewedAcc != nil
+                             ? "\(viewedAcc!.char.isEmpty ? viewedAcc!.user : viewedAcc!.char) · \(viewedAcc!.server_name) · Online \(onlineCount)/\(totalCount)"
+                             : "100% Rust Core · Online \(onlineCount)/\(totalCount) · \(isUiHidden0Fps ? "0 FPS" : "30 FPS")")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundColor(Color(red: 0.62, green: 0.70, blue: 0.80))
+                            .lineLimit(1)
                     }
 
-                    Spacer(minLength: 10)
+                    Spacer(minLength: 4)
 
-                    // Official 4x Retina iOS Ninja School Logo (`hd/tt.png` 432x248 — exact `ninja1.jpg`!)
-                    NsoLogoHeader(scale: 1.38)
-                        .padding(.bottom, 10)
-
-                    // Stacked Silver-Cornered Mahogany Menu Plates
-                    VStack(spacing: 4) {
-                        if let firstAcc = accounts.first(where: { $0.isRunning }) ?? accounts.first {
-                            NsoMenuPlateButton(
-                                title: firstAcc.isRunning
-                                    ? "Hiện UI Game: \(firstAcc.char.isEmpty ? firstAcc.user : firstAcc.char)"
-                                    : "Đăng nhập: \(firstAcc.char.isEmpty ? firstAcc.user : firstAcc.char)",
-                                highlighted: true
-                            ) {
-                                if !firstAcc.isRunning {
-                                    bridge.startAccount(firstAcc.id)
-                                }
-                                bridge.openViewer(accountId: firstAcc.id)
-                            }
-                            NsoMenuPlateButton(title: "Quản Lý Tài Khoản (\(onlineCount)/\(totalCount))", highlighted: false) {
-                                activePanel = 0
-                            }
-                        } else {
-                            NsoMenuPlateButton(title: "Đăng nhập / Thêm Nick", highlighted: true) {
-                                showQuickLoginSheet = true
-                            }
-                            NsoMenuPlateButton(title: "Quản Lý Tài Khoản (QLTK)", highlighted: false) {
-                                activePanel = 0
-                            }
-                        }
-
-                        NsoMenuPlateButton(title: "Vào Map Gốc iOS HD (161 Map)", highlighted: false) {
-                            bridge.openOfflineMapViewer(mapId: 10)
-                        }
-
-                        NsoMenuPlateButton(title: "CMD Rust Siêu Nhẹ (0 FPS)", highlighted: false) {
-                            activePanel = 4
-                        }
-
-                        NsoMenuPlateButton(title: "Cấu Hình Auto (MainForm)", highlighted: false) {
-                            activePanel = 1
-                        }
-
-                        NsoMenuPlateButton(title: "Máy Chủ: \(serverLabel) - Proxy", highlighted: false) {
-                            activePanel = 3
-                        }
+                    NsoCloudButton(
+                        title: isUiHidden0Fps ? "▶ Hiện UI" : "Ẩn 0 FPS",
+                        selected: isUiHidden0Fps,
+                        textColor: isUiHidden0Fps ? NsoPalette.onlineGreen : NsoPalette.yellowInput,
+                        fontSize: 10.5,
+                        height: 26
+                    ) {
+                        isUiHidden0Fps.toggle()
+                        bridge.isHeadlessUiHidden = isUiHidden0Fps
+                        flashToast(isUiHidden0Fps ? "Đã ẩn UI -> 0 FPS GPU (Rust TCP vẫn chạy 100%)" : "Đã bật lại khung hình Rust 30 FPS")
                     }
-                    .frame(maxWidth: 268)
-                    .padding(.horizontal, 16)
 
-                    Spacer(minLength: 16)
+                    NsoCloudButton(
+                        title: isExpandedViewport ? "Thu gọn" : "Toàn màn",
+                        selected: false,
+                        fontSize: 10.5,
+                        height: 26
+                    ) {
+                        if isUiHidden0Fps { isUiHidden0Fps = false }
+                        isExpandedViewport.toggle()
+                    }
 
-                    // Bottom Corners: Official 4x HD Cloud Buttons (`Ẩn UI · OLED 0 FPS` | `Đền Orochi [58]`)
-                    HStack {
-                        NsoCloudButton(title: "Tắt UI · 0 FPS", selected: false, fontSize: 11, height: 29) {
+                    NsoCloudButton(title: "+ Acc", selected: true, fontSize: 10.5, height: 26) {
+                        showQuickAddSheet = true
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Color(red: 0.075, green: 0.095, blue: 0.135))
+                .overlay(Rectangle().frame(height: 1).foregroundColor(NsoPalette.sectionBorder), alignment: .bottom)
+
+                // MARK: 2. Pure-Rust Original TeaMobi iOS 4x HD Viewport (or 44pt 0-FPS OLED Banner)
+                if isUiHidden0Fps || isSleepOLED {
+                    HStack(spacing: 8) {
+                        Circle().fill(NsoPalette.onlineGreen).frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("ĐÃ ẨN UI XEM GAME · RENDER GPU = 0 FPS")
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(NsoPalette.onlineGreen)
+                            Text("Lõi Rust + Auto + ReLogin + Silent Audio vẫn chạy ngầm (\(onlineCount)/\(totalCount) nick)")
+                                .font(.system(size: 9.5))
+                                .foregroundColor(Color(red: 0.72, green: 0.80, blue: 0.88))
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        NsoCloudButton(title: "OLED Đen", selected: false, fontSize: 10, height: 24) {
                             isSleepOLED = true
                             bridge.setOledLowPower(true)
                         }
-                        Spacer()
-                        NsoCloudButton(title: "Đền Orochi [58]", selected: false, fontSize: 11, height: 29) {
-                            bridge.openOfflineMapViewer(mapId: 58)
-                        }
                     }
                     .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
+                    .padding(.vertical, 7)
+                    .background(Color.black)
+                    .overlay(Rectangle().frame(height: 1).foregroundColor(NsoPalette.onlineGreen.opacity(0.6)), alignment: .bottom)
+                } else {
+                    ZStack(alignment: .top) {
+                        Color.black
+                        IosRustRenderRepresentable(
+                            isPaused0Fps: isUiHidden0Fps || isSleepOLED || bridge.isViewerPresented,
+                            cacheRoot: bridge.cacheRoot
+                        )
+                        .aspectRatio(420.0 / 262.0, contentMode: .fit)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: isExpandedViewport ? UIScreen.main.bounds.height * 0.62 : min(UIScreen.main.bounds.width * 262.0 / 420.0, UIScreen.main.bounds.height * 0.38))
+                    .clipped()
+                    .overlay(Rectangle().frame(height: 1).foregroundColor(NsoPalette.sectionBorder), alignment: .bottom)
                 }
-            } else {
-                // MARK: - QLTK MainForm Panel (Accounts + Auto + Proxy + Server + 0 FPS Headless Controls)
-                VStack(spacing: 0) {
-                    NsoWoodPanel(titleBadge: "NSO iOS HD - QLTK", contentPadding: 8) {
-                        VStack(spacing: 6) {
-                            HStack(spacing: 4) {
-                                NsoCloudButton(title: "TK", selected: activePanel == 0, fontSize: 10, height: 26, expand: true) {
-                                    activePanel = 0
-                                }
-                                NsoCloudButton(title: "CMD", selected: activePanel == 4, fontSize: 10, height: 26, expand: true) {
-                                    activePanel = 4
-                                }
-                                NsoCloudButton(title: "Auto", selected: activePanel == 1, fontSize: 10, height: 26, expand: true) {
-                                    activePanel = 1
-                                }
-                                NsoCloudButton(title: "Proxy", selected: activePanel == 2, fontSize: 10, height: 26, expand: true) {
-                                    activePanel = 2
-                                }
-                                NsoCloudButton(title: "Server", selected: activePanel == 3, fontSize: 10, height: 26, expand: true) {
-                                    activePanel = 3
-                                }
-                            }
-                            .padding(.top, 2)
 
-                            ZStack {
-                                if activePanel == 0 {
-                                    AccountsScreen(bridge: bridge, onToast: flashToast)
-                                } else if activePanel == 4 {
-                                    CmdScreen(bridge: bridge, isSleepOLED: $isSleepOLED, onToast: flashToast)
-                                } else if activePanel == 1 {
-                                    GlobalConfigScreen(bridge: bridge, onToast: flashToast)
-                                } else if activePanel == 2 {
-                                    ProxyScreen(bridge: bridge, onToast: flashToast)
-                                } else {
-                                    SettingsScreen(bridge: bridge, bgKeeper: bgKeeper, isSleepOLED: $isSleepOLED, onToast: flashToast)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color(red: 0x48 / 255.0, green: 0x1E / 255.0, blue: 0x04 / 255.0))
-                            .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
+                // MARK: 3. Live Telemetry Bar (always live at 0 FPS & 30 FPS!)
+                if let acc = viewedAcc {
+                    HStack(spacing: 6) {
+                        Text(acc.phase == "IN_GAME"
+                             ? "● \(acc.char.isEmpty ? acc.user : acc.char) Lv.\(acc.lv) · HP \(acc.hp)/\(acc.max_hp) · MP \(acc.mp)/\(acc.max_mp) · \(acc.map_name) [\(acc.map_id)] K\(acc.zone)"
+                             : "○ \(acc.user) [\(acc.phase)] · \(acc.status)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundColor(acc.phase == "IN_GAME" ? NsoPalette.yellowInput : Color(red: 0.78, green: 0.84, blue: 0.92))
+                            .lineLimit(1)
+                        Spacer()
+                        Text(acc.auto ? "AUTO ON" : "TAY")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(acc.auto ? NsoPalette.onlineGreen : .gray)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color(red: 0.06, green: 0.08, blue: 0.11))
+                    .overlay(Rectangle().frame(height: 0.8).foregroundColor(NsoPalette.sectionBorder.opacity(0.6)), alignment: .bottom)
+                }
 
-                            // Footer: `Hiện UI Game` / `Tắt UI 0 FPS` / `Đóng`
-                            HStack(spacing: 6) {
-                                NsoCloudButton(
-                                    title: onlineCount > 0 ? "Hiện UI Game" : "Xem 161 Map HD",
-                                    selected: true,
-                                    fontSize: 11,
-                                    height: 28,
-                                    expand: true
-                                ) {
-                                    if onlineCount > 0 {
-                                        bridge.resumeGameUi()
-                                    } else {
-                                        bridge.openOfflineMapViewer(mapId: 10)
-                                    }
-                                }
-                                NsoCloudButton(title: "Tắt UI 0FPS", selected: false, fontSize: 11, height: 28) {
-                                    isSleepOLED = true
-                                    bridge.setOledLowPower(true)
-                                }
-                                NsoCloudButton(title: "Đóng", selected: false, fontSize: 11, height: 28) {
-                                    activePanel = nil
-                                }
-                            }
+                // MARK: 4. Portrait Bottom QLTK + Rust CMD + 15-Module Auto Workspace
+                VStack(spacing: 5) {
+                    HStack(spacing: 4) {
+                        NsoCloudButton(title: "TK (\(totalCount))", selected: activePanel == 0, fontSize: 10, height: 26, expand: true) {
+                            activePanel = 0
+                        }
+                        NsoCloudButton(title: "CMD Rust", selected: activePanel == 4, fontSize: 10, height: 26, expand: true) {
+                            activePanel = 4
+                        }
+                        NsoCloudButton(title: "Auto (15)", selected: activePanel == 1, fontSize: 10, height: 26, expand: true) {
+                            activePanel = 1
+                        }
+                        NsoCloudButton(title: "Proxy", selected: activePanel == 2, fontSize: 10, height: 26, expand: true) {
+                            activePanel = 2
+                        }
+                        NsoCloudButton(title: "Server", selected: activePanel == 3, fontSize: 10, height: 26, expand: true) {
+                            activePanel = 3
                         }
                     }
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
+                    .padding(.top, 5)
+
+                    ZStack {
+                        if activePanel == 0 {
+                            AccountsScreen(bridge: bridge, onToast: flashToast)
+                        } else if activePanel == 4 {
+                            CmdScreen(bridge: bridge, isSleepOLED: $isSleepOLED, onToast: flashToast)
+                        } else if activePanel == 1 {
+                            GlobalConfigScreen(bridge: bridge, onToast: flashToast)
+                        } else if activePanel == 2 {
+                            ProxyScreen(bridge: bridge, onToast: flashToast)
+                        } else {
+                            SettingsScreen(bridge: bridge, bgKeeper: bgKeeper, isSleepOLED: $isSleepOLED, onToast: flashToast)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(red: 0x24 / 255.0, green: 0x12 / 255.0, blue: 0x06 / 255.0))
+                    .overlay(Rectangle().stroke(NsoPalette.sectionBorder, lineWidth: 1))
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 6)
                 }
             }
 
-            // OLED Black Headless Screen (TRUE 0 FPS GPU & 0 Hz Game Viewer while ALL Rust TCP sessions keep running!)
+            // MARK: Pitch-Black OLED 0 FPS Overnight Overlay
             if isSleepOLED {
                 Color.black
                     .ignoresSafeArea()
                     .overlay(
                         VStack(spacing: 14) {
                             Circle().fill(NsoPalette.onlineGreen).frame(width: 12, height: 12)
-                            NsoOutlinedLabel(text: "ĐÃ TẮT / ẨN UI XEM GAME · 0 FPS GPU", size: 14, color: NsoPalette.yellowInput)
-                            if let s = bridge.hostState {
-                                NsoOutlinedLabel(
-                                    text: "Đang hoạt động ngầm: \(s.online_count)/\(s.accounts.count) tài khoản",
-                                    size: 13,
-                                    color: .white
-                                )
-                            }
+                            NsoOutlinedLabel(text: "CHẾ ĐỘ TREO ĐÊM OLED · 0 FPS GPU", size: 14, color: NsoPalette.yellowInput)
                             NsoOutlinedLabel(
-                                text: bgKeeper.isActive ? "Giữ kết nối nền iOS: ĐANG BẬT" : "Giữ kết nối nền iOS: TẮT",
-                                size: 12,
+                                text: "Đang chạy ngầm 100% Rust Core: \(onlineCount)/\(totalCount) tài khoản",
+                                size: 12.5,
+                                color: .white
+                            )
+                            NsoOutlinedLabel(
+                                text: bgKeeper.isActive ? "Giữ mạng nền iOS (Audio): ĐANG BẬT" : "Giữ mạng nền iOS: TẮT",
+                                size: 11.5,
                                 color: bgKeeper.isActive ? NsoPalette.onlineGreen : .red
                             )
                             HStack(spacing: 10) {
-                                NsoCloudButton(title: "Mở QLTK", selected: false, fontSize: 12, height: 31) {
+                                NsoCloudButton(title: "Mở QLTK (0 FPS)", selected: false, fontSize: 12, height: 31) {
                                     isSleepOLED = false
+                                    isUiHidden0Fps = true
                                     bridge.setOledLowPower(false)
                                 }
-                                NsoCloudButton(title: "Hiện UI Xem Game", selected: true, fontSize: 12, height: 31) {
+                                NsoCloudButton(title: "Hiện lại Game 30 FPS", selected: true, fontSize: 12, height: 31) {
                                     isSleepOLED = false
+                                    isUiHidden0Fps = false
                                     bridge.setOledLowPower(false)
-                                    bridge.resumeGameUi()
                                 }
                             }
                             .padding(.top, 8)
@@ -257,28 +219,28 @@ struct ContentView: View {
                     )
             }
 
-            // Authentic Cloud Toast Banner
+            // Toast Banner
             if let msg = toastMsg {
                 VStack {
                     NsoPixelText(
                         text: msg.replacingOccurrences(of: "·", with: "-"),
                         font: .tahoma7bYellow,
                         outline: .tahoma7Black,
-                        scale: 1.15,
+                        scale: 1.1,
                         fallbackColor: NsoPalette.yellowInput
                     )
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
                     .background(NsoCloudBg(selected: true))
-                    .padding(.top, 46)
-                    .padding(.horizontal, 16)
+                    .padding(.top, 52)
+                    .padding(.horizontal, 14)
                     Spacer()
                 }
                 .allowsHitTesting(false)
             }
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showQuickLoginSheet) {
+        .sheet(isPresented: $showQuickAddSheet) {
             AddEditNickSheet(
                 bridge: bridge,
                 editing: nil,
@@ -290,7 +252,30 @@ struct ContentView: View {
             )
         }
         .fullScreenCover(isPresented: $bridge.isViewerPresented) {
-            GameViewScreen(bridge: bridge)
+            // Fullscreen Pure-Rust Original iOS Renderer!
+            ZStack(alignment: .top) {
+                Color.black.ignoresSafeArea()
+                IosRustRenderRepresentable(
+                    isPaused0Fps: false,
+                    cacheRoot: bridge.cacheRoot
+                )
+                .aspectRatio(420.0 / 262.0, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                HStack(spacing: 8) {
+                    NsoCloudButton(title: "← QLTK", selected: false, fontSize: 11, height: 26) {
+                        bridge.closeFullscreenToPortrait()
+                    }
+                    Spacer()
+                    NsoCloudButton(title: "Ẩn UI · 0 FPS", selected: true, fontSize: 11, height: 26) {
+                        bridge.closeFullscreenToPortrait()
+                        isUiHidden0Fps = true
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+            }
+            .preferredColorScheme(.dark)
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true

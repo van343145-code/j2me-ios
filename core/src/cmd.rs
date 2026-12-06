@@ -5,7 +5,11 @@
 use std::sync::{Arc, Mutex};
 
 use crate::host::HostRuntime;
-use crate::shared::{json_escape, ProtocolVersion, FLAG_RECONNECT};
+use crate::nav::find_map_path;
+use crate::shared::{
+    json_escape, ProtocolVersion, FLAG_BUFF, FLAG_CAVE, FLAG_CLONE, FLAG_ELITE, FLAG_GOBACK,
+    FLAG_LOOT, FLAG_PARTY, FLAG_RECONNECT, FLAG_TANSAT,
+};
 use crate::world::OutgoingAction;
 
 #[derive(Debug, Clone)]
@@ -61,25 +65,20 @@ pub fn execute_cmd(shared: &Arc<Mutex<HostRuntime>>, raw_line: &str) -> CmdResul
 
     match op.as_str() {
         "help" | "?" => CmdResult::text(
-            "=== NSOVTIDOL RUST CMD (Siêu nhẹ · 0 FPS) ===\n\
+            "=== NSOVTIDOL RUST CMD v3.0 (100% Pure Rust · 0 FPS) ===\n\
              st                      : Xem trạng thái toàn bộ nick\n\
              sv                      : Danh sách Server & ID\n\
-             start <id|all>          : Bật nick chạy ngầm (0 FPS)\n\
-             stop <id|all>           : Dừng kết nối nick\n\
-             relogin <id|all> (rl)   : ReLogin sạch (ngắt socket -> chờ 2s -> vào lại)\n\
-             auto <id|all> <on|off>  : Bật / Tắt Auto train\n\
-             reconn <id|all> <on|off>: Bật / Tắt Auto ReLogin khi rớt mạng\n\
+             start/stop/rl <id|all>  : Bật / Dừng / ReLogin sạch\n\
+             auto <id|all> <on|off>  : Bật / Tắt toàn bộ Auto\n\
+             ts/ta/gb/pt/buff/loot/clone/cave <id|all> <on|off> : Bật/tắt từng Auto\n\
+             reconn <id|all> <on|off>: Bật / Tắt Auto ReLogin\n\
+             go <id|all> <map> [khu] : Tự chạy BFS sang map đích + đổi khu\n\
              zone <id|all> <khu> (k) : Đổi khu tức thì (0..29)\n\
              chat <id|all> <nội dung>: Gửi chat map\n\
-             hp <id|all> <%>         : Chỉnh % bơm HP (vd: hp all 70)\n\
-             mp <id|all> <%>         : Chỉnh % bơm MP (vd: mp all 45)\n\
-             map <id|all> <mapId>    : Đặt Map mục tiêu (vd: map 1 22)\n\
+             hp/mp <id|all> <%>      : Chỉnh % bơm HP / MP\n\
              add <user> <pass> [svId] [ver] [char] : Thêm nick mới\n\
-             del <id>                : Xóa nick khỏi QLTK\n\
-             log [id]                : Xem log socket / relogin gần nhất\n\
-             view <id>               : Mở khung xem game 4x HD của nick #id\n\
-             hide / 0fps             : Ẩn toàn bộ UI về 0 FPS OLED\n\
-             clear                   : Xóa màn hình CMD"
+             del <id> | log [id]     : Xóa nick / Xem log socket\n\
+             view <id> | 0fps | clear: Xem game Rust / Ẩn 0 FPS / Xóa"
         ),
 
         "clear" | "cls" => CmdResult::with_ui("Đã xóa khung CMD.", "clear"),
@@ -202,6 +201,74 @@ pub fn execute_cmd(shared: &Arc<Mutex<HostRuntime>>, raw_line: &str) -> CmdResul
             }
             h.persistence.save_accounts(&h.accounts);
             CmdResult::text(format!("Đã {} Auto cho {} nick.", if turn_on { "BẬT" } else { "TẮT" }, ids.len()))
+        }
+
+        "ts" | "ta" | "gb" | "pt" | "buff" | "loot" | "clone" | "cave" => {
+            let (Some(sel), Some(flag)) = (parts.get(1), parts.get(2)) else {
+                return CmdResult::text(format!("Cú pháp: {} <id|all> <on|off>", op));
+            };
+            let turn_on = matches!(flag.to_lowercase().as_str(), "on" | "1" | "bat" | "true");
+            let (bit, label) = match op.as_str() {
+                "ts" => (FLAG_TANSAT, "Tàn sát"),
+                "ta" => (FLAG_ELITE, "Săn Tinh Anh/Thủ Lĩnh"),
+                "gb" => (FLAG_GOBACK, "Goback BFS"),
+                "pt" => (FLAG_PARTY, "Auto PT nhóm"),
+                "buff" => (FLAG_BUFF, "Quạt Buff"),
+                "loot" => (FLAG_LOOT, "Nhặt đồ"),
+                "clone" => (FLAG_CLONE, "Phân thân"),
+                _ => (FLAG_CAVE, "Hang động"),
+            };
+            let Ok(mut h) = shared.lock() else { return CmdResult::text("Lỗi khóa Host"); };
+            let ids = resolve_target_ids(&h, sel);
+            if ids.is_empty() {
+                return CmdResult::text(format!("Không tìm thấy nick '{}'.", sel));
+            }
+            for &id in &ids {
+                if let Some(a) = h.accounts.iter_mut().find(|x| x.id == id) {
+                    if turn_on {
+                        a.config.flags |= bit;
+                        a.auto_enabled = true;
+                    } else {
+                        a.config.flags &= !bit;
+                    }
+                }
+            }
+            h.persistence.save_accounts(&h.accounts);
+            CmdResult::text(format!("Đã {} Auto [{}] cho {} nick.", if turn_on { "BẬT" } else { "TẮT" }, label, ids.len()))
+        }
+
+        "go" => {
+            let (Some(sel), Some(m_str)) = (parts.get(1), parts.get(2)) else {
+                return CmdResult::text("Cú pháp: go <id|all> <mapId> [khu]");
+            };
+            let Ok(mid) = m_str.parse::<u16>() else {
+                return CmdResult::text("Map ID không hợp lệ.");
+            };
+            let zone_opt = parts.get(3).and_then(|s| s.parse::<u8>().ok()).map(|z| z.min(29));
+            let Ok(mut h) = shared.lock() else { return CmdResult::text("Lỗi khóa Host"); };
+            let ids = resolve_target_ids(&h, sel);
+            if ids.is_empty() {
+                return CmdResult::text(format!("Không tìm thấy nick '{}'.", sel));
+            }
+            let mut preview_route = String::new();
+            for &id in &ids {
+                let cur_map = h.worlds.get(&id).map(|w| w.map_id).unwrap_or(10);
+                let path = find_map_path(cur_map, mid);
+                if preview_route.is_empty() {
+                    preview_route = path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" -> ");
+                }
+                if let Some(a) = h.accounts.iter_mut().find(|x| x.id == id) {
+                    a.config.map_id = mid;
+                    a.config.flags |= FLAG_GOBACK;
+                    a.auto_enabled = true;
+                    if let Some(z) = zone_opt {
+                        a.config.zone_id = z;
+                    }
+                }
+            }
+            h.persistence.save_accounts(&h.accounts);
+            let z_txt = zone_opt.map(|z| format!(" · Khu {}", z)).unwrap_or_default();
+            CmdResult::text(format!("Bật tự chạy BFS sang Map {}{} ({} nick). Lộ trình: {}", mid, z_txt, ids.len(), preview_route))
         }
 
         "reconn" | "autorelogin" => {

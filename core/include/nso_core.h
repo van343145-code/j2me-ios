@@ -95,6 +95,9 @@ void nso_viewer_control(const char *action, int32_t arg);
 void nso_viewer_select_char(const char *char_name);
 void nso_viewer_send_chat(const char *text);
 void nso_core_free_str(char *ptr);
+uint8_t *nso_ios_render_frame(uint16_t w, uint16_t h, uint32_t *out_len);
+void nso_ios_free_buf(uint8_t *ptr, uint32_t len);
+void nso_ios_touch(uint8_t event_kind, int16_t lx, int16_t ly);
 
 #ifdef __cplusplus
 }

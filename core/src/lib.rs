@@ -3,6 +3,8 @@ pub mod cmd;
 pub mod ffi;
 pub mod gamedata;
 pub mod host;
+pub mod ios_renderer;
+pub mod nav;
 pub mod net;
 pub mod protocol;
 pub mod session;

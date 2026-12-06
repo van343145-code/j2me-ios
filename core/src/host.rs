@@ -30,6 +30,7 @@ pub struct HostRuntime {
     pub session_gens: HashMap<u32, u64>,
     pub viewed_account_id: Option<u32>,
     pub gdl_mode: bool,
+    pub ios_ui: crate::ios_renderer::IosRendererState,
     pub global_logs: VecDeque<String>,
     next_account_id: u32,
     next_server_id: u32,
@@ -56,7 +57,7 @@ fn push_small_rect_json(o: &mut String, rect: Option<SmallImgRect>, img_id: i16,
 /// Exact ALL 30 `Class_ev.ed[0..29]` (CharInfo) frames dumped directly from live `NSOVTIDOL-v1.0.18.jar`!
 /// Each entry: [(slot, ox, oy); 4] for [Head, Leg, Body, Weapon].
 /// 0..1=Stand, 2..6=Run, 7=Jump, 8..11=KhinhCong Somersault, 12=Fall, 13..20=Ground Attack, 21=Injured/Dead, 22..29=Air Attack!
-const CHAR_INFO_FRAMES: [[(usize, i16, i16); 4]; 30] = [
+pub(crate) const CHAR_INFO_FRAMES: [[(usize, i16, i16); 4]; 30] = [
     [(0, -10, 32), (1, -7, 7),   (1, -11, 15), (1, -9, 45)],  // 0: Stand 0
     [(0, -10, 33), (1, -7, 7),   (1, -11, 16), (1, -9, 46)],  // 1: Stand 1
     [(1, -10, 33), (2, -10, 11), (2, -9, 16),  (1, -12, 49)], // 2: Run 0
@@ -167,6 +168,7 @@ impl HostRuntime {
             session_gens: HashMap::new(),
             viewed_account_id: None,
             gdl_mode: false,
+            ios_ui: crate::ios_renderer::IosRendererState::default(),
             global_logs: VecDeque::with_capacity(80),
             next_account_id,
             next_server_id,

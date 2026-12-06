@@ -379,3 +379,37 @@ pub extern "C" fn nso_core_free_str(ptr: *mut c_char) {
         unsafe { let _ = CString::from_raw(ptr); }
     }
 }
+
+// ======================= PURE-RUST ORIGINAL iOS RENDERER & TOUCH FFI =======================
+
+#[no_mangle]
+pub extern "C" fn nso_ios_render_frame(w: u16, h: u16, out_len: *mut u32) -> *mut u8 {
+    let mut bytes = host()
+        .lock()
+        .map(|mut rt| crate::ios_renderer::render_ios_frame(&mut rt, w, h))
+        .unwrap_or_default();
+    bytes.shrink_to_fit();
+    let len = bytes.len() as u32;
+    let ptr = bytes.as_mut_ptr();
+    std::mem::forget(bytes);
+    if !out_len.is_null() {
+        unsafe { *out_len = len; }
+    }
+    ptr
+}
+
+#[no_mangle]
+pub extern "C" fn nso_ios_free_buf(ptr: *mut u8, len: u32) {
+    if !ptr.is_null() && len > 0 {
+        unsafe {
+            let _ = Vec::from_raw_parts(ptr, len as usize, len as usize);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn nso_ios_touch(event_kind: u8, lx: i16, ly: i16) {
+    if let Ok(mut rt) = host().lock() {
+        crate::ios_renderer::handle_ios_touch(&mut rt, event_kind, lx, ly);
+    }
+}

@@ -390,11 +390,13 @@ final class CoreBridge: ObservableObject {
     private var viewerTimer: Timer?
     private var didSeedGlobalForm = false
     private var isOledLowPower = false
+    let cacheRoot: String
 
     init() {
         let assetsDir = Bundle.main.resourceURL?.appendingPathComponent("nso_assets").path ?? ""
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         let dataDir = docs?.appendingPathComponent("nsovtidol").path ?? NSTemporaryDirectory()
+        self.cacheRoot = (dataDir as NSString).appendingPathComponent("cache")
 
         assetsDir.withCString { aPtr in
             dataDir.withCString { dPtr in
@@ -471,12 +473,13 @@ final class CoreBridge: ObservableObject {
         isViewerPresented = true
         rescheduleHostTimer()
         refreshHost()
-        refreshViewer()
-        viewerTimer?.invalidate()
-        // 30Hz (33ms) matching exact TeaMobi NSO tick rate!
-        viewerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            self?.refreshViewer()
-        }
+    }
+
+    func focusRustViewport(accountId: UInt32) {
+        lastViewedAccountId = accountId
+        isHeadlessUiHidden = false
+        nso_viewer_bind(accountId)
+        refreshHost()
     }
 
     func openOfflineMapViewer(mapId: UInt16 = 10) {
@@ -523,6 +526,12 @@ final class CoreBridge: ObservableObject {
 
     func closeViewer() {
         hideGameUiToHeadless()
+    }
+
+    func closeFullscreenToPortrait() {
+        isViewerPresented = false
+        rescheduleHostTimer()
+        refreshHost()
     }
 
     func tapWorld(wx: Int32, wy: Int32) {

@@ -413,15 +413,25 @@ pub fn spawn_session_thread_with_delay(
                         }
                     }
 
-                    // 10Hz real BotRunner + visual decay
+                    // 10Hz real 15-module NSOVTIDOL BotRunner + cross-account Party teammates + visual decay
                     if last_bot_tick.elapsed() >= Duration::from_millis(100) {
                         last_bot_tick = Instant::now();
+                        let my_group = h.accounts.iter().find(|a| a.id == account_id).map(|a| a.group_name.clone()).unwrap_or_default();
+                        let my_srv = h.accounts.iter().find(|a| a.id == account_id).map(|a| a.server_id).unwrap_or(0);
+                        let teammates: Vec<String> = if !my_group.is_empty() {
+                            h.accounts.iter()
+                                .filter(|a| a.id != account_id && a.server_id == my_srv && a.group_name.eq_ignore_ascii_case(&my_group))
+                                .filter_map(|a| h.worlds.get(&a.id).filter(|w| w.phase == SessionPhase::InGame && !w.char_name.is_empty()).map(|w| w.char_name.clone()))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
                         let host_ref = &mut *h;
                         let db = &host_ref.gamedata;
                         if let Some(w) = host_ref.worlds.get_mut(&account_id) {
                             w.decay_visuals();
                             if auto_on && w.phase == SessionPhase::InGame {
-                                bot.step(w, &cfg, &map, db, &mut out);
+                                bot.step(w, &cfg, &map, db, &teammates, &mut out);
                             }
                         }
                     }

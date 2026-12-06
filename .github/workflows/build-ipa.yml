@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v2.1.0"
+          TAG="nsovtidol-qltk-v3.0.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v2.1.0 (.ipa) — Pure Rust Ultra-Light CMD + Fixed NSOVTIDOL ReLogin + 548 4x HD Assets + 0 FPS" \
-            --notes "Bản nâng cấp v2.1.0 tập trung vào lõi Rust siêu nhẹ cho iOS (~9 MB .ipa, RAM cực thấp) + CMD Terminal thuần Rust + Fix triệt để toàn bộ lỗi ReLogin của NSOVTIDOL: (1) Fix 6 lỗi ReLogin cốt lõi theo chuẩn ZNativeRelogin/Class_dl: đóng TCP socket (shutdown + drop) TRƯỚC khi đếm ngược tránh kẹt phiên 'Tài khoản đang được đăng nhập', kiểm tra lỗi ghi BrokenPipe trên mọi gói gửi, bộ đọc thông báo Server tự nhận biết phạt 900s / chờ XX giây / bảo trì và tự dừng hẳn khi sai mật khẩu/khóa TK, watchdog phát hiện đứt mạng ngầm Wi-Fi<->4G trên iOS (12s active silence / 28s probe / 42s dead) + timeout giai đoạn Auth/Map 30s + fallback CLIENT_OK 10s, backoff chuẩn 5s->10s->15s->25s chỉ reset khi thực sự vào InGame, token ngẫu nhiên mới mỗi lần đăng nhập và nút ReLogin sạch (ngắt socket -> chờ 2s -> vào lại); (2) Bổ sung tab CMD thuần Rust siêu nhẹ (st, sv, start, stop, relogin/rl, auto, reconn, zone/k, chat, hp, mp, map, add, del, log, view, 0fps/hide, help) kèm nút bấm lệnh nhanh 1 chạm."
+            --title "NSOVTIDOL QLTK iOS v3.0.0 (.ipa) — 100% Pure-Rust Official iOS 4x HD Renderer + Full 15-Module NSOVTIDOL Auto + Portrait Split QLTK + Rust CMD + Fixed ReLogin" \
+            --notes "Bản đại nâng cấp v3.0.0 theo đúng kiến trúc 100% Pure Rust siêu nhẹ (~9.2 MB .ipa, ~4.3 MB ARM64 binary): (1) Viết lại toàn bộ engine vẽ game Ninja School iOS gốc sang 100% Rust (core/src/ios_renderer.rs) xuất binary display-list NSOR trực tiếp sang CoreGraphics 30 FPS (0 FPS GPU khi ẩn): nền parallax bg0..16, 161 map 24x24 tileset 4x HD (t/1a..4b), 30 frame CharInfo, Quái/Boss/TA/TL, NPC, Vật phẩm, Skill/Projectile FX, HUD chuẩn iOS gốc (hd/topbar, hd/mapborder minimap, GamePad analog1/2, 5 ô skill, nút Đánh/HP/MP/Túi 6x5, SelectChar 3 ô) và toàn bộ xử lý cảm ứng trong Rust; (2) Port trọn bộ 15 tính năng Auto NSOVTIDOL vào Rust (core/src/nav.rs + core/src/bot.rs): Auto Tàn Sát, Auto Săn Tinh Anh/Thủ Lĩnh/Boss ưu tiên mục tiêu & tự đảo khu, Auto Goback tìm đường đa map BFS tự về đúng bãi/khu, Auto HP/MP/Thức ăn, Nhặt đồ + Lọc đồ túi đầy, Auto PT mời nhóm liên tài khoản QLTK, Quạt Buff, Gọi Phân Thân, Hang Động tự qua ải, PK Âm, Luyện Đá; (3) Màn hình Dọc (Portrait) đấu trực tiếp khung game Rust ở trên (thu gọn 0 FPS hoặc phóng toàn màn 1 chạm) + QLTK 5 tab (TK / CMD Rust / Auto 15 / Proxy / Server) kèm lệnh CMD auto (ts, ta, gb, pt, buff, loot, clone, cave, go, rl) và bộ Fix ReLogin triệt để."

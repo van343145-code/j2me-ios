@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::gamedata::{GameDataDb, SmallImgRect};
 use crate::net::test_proxy_connection;
-use crate::session::spawn_session_thread;
+use crate::session::{spawn_session_thread, spawn_session_thread_with_delay};
 use crate::shared::{
     json_escape, AccountRecord, GameplayConfig, Persistence, ProtocolVersion, ProxyEntry,
     ProxyKind, ServerEntry,
@@ -272,6 +272,27 @@ impl HostRuntime {
     }
 
     pub fn start_account(shared: &Arc<Mutex<HostRuntime>>, account_id: u32) {
+        let (gen, delay_secs) = {
+            let Ok(mut h) = shared.lock() else { return };
+            if !h.accounts.iter().any(|a| a.id == account_id) { return; }
+            let was_running = h.worlds.get(&account_id).map(|w| {
+                matches!(w.phase, SessionPhase::Connecting | SessionPhase::Auth | SessionPhase::CharSelect | SessionPhase::InGame)
+            }).unwrap_or(false);
+            let g = h.next_gen;
+            h.next_gen += 1;
+            h.session_gens.insert(account_id, g);
+            h.action_queues.remove(&account_id);
+            (g, if was_running { 2 } else { 0 })
+        };
+        if delay_secs > 0 {
+            spawn_session_thread_with_delay(Arc::clone(shared), account_id, gen, delay_secs);
+        } else {
+            spawn_session_thread(Arc::clone(shared), account_id, gen);
+        }
+    }
+
+    /// Clean NSOVTIDOL ReLogin: tears down existing TCP socket first, waits 2s for TeaMobi server FIN cleanup, then reconnects!
+    pub fn relogin_account(shared: &Arc<Mutex<HostRuntime>>, account_id: u32) {
         let gen = {
             let Ok(mut h) = shared.lock() else { return };
             if !h.accounts.iter().any(|a| a.id == account_id) { return; }
@@ -279,9 +300,13 @@ impl HostRuntime {
             h.next_gen += 1;
             h.session_gens.insert(account_id, g);
             h.action_queues.remove(&account_id);
+            if let Some(w) = h.worlds.get_mut(&account_id) {
+                w.reset_to_offline("Đang ReLogin (chờ 2s)...".into(), SessionPhase::Connecting);
+            }
+            h.push_global_log(format!("[RELOGIN] Đang ReLogin sạch tài khoản #{}...", account_id));
             g
         };
-        spawn_session_thread(Arc::clone(shared), account_id, gen);
+        spawn_session_thread_with_delay(Arc::clone(shared), account_id, gen, 2);
     }
 
     pub fn stop_account(&mut self, account_id: u32) {

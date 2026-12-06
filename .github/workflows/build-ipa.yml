@@ -74,11 +74,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="nsovtidol-qltk-v2.0.0"
+          TAG="nsovtidol-qltk-v2.1.0"
           gh release delete "$TAG" --yes || true
           git tag -f "$TAG"
           git push -f origin "$TAG"
           gh release create "$TAG" dist/NSOVTIDOL-QLTK.ipa \
             --prerelease \
-            --title "NSOVTIDOL QLTK iOS v2.0.0 (.ipa) — Official Ninja School iOS 4x Retina HD Assets, Authentic iOS Forms & 0 FPS Hide-UI Headless Mode" \
-            --notes "Nâng cấp toàn diện giao diện, bố cục và tài nguyên 4x Retina HD chuẩn bản Ninja School iOS gốc nối trực tiếp với QLTK + tối ưu Bật/Tắt Ẩn UI Xem Game (0 FPS) mà game vẫn hoạt động ngầm 100%: (1) Đóng gói đủ bộ tài nguyên 4x Retina HD bản iOS gốc (548 file — 8.18 MB): logo hd/tt.png (432x248), topbar (568x182), khung góc bạc bd0 (80x80) + hoa sen đỉnh bd2 (140x44), nút bấm 4x HD button/arrow/skill/select/right/focus/hpp/mpp/menu/chat/mapborder/btnl/tf/check, toàn bộ 53 lớp nền parallax 4x HD, Big0..Big4 1020x1020 (4x HD) và 4 bộ tileset 96x96 (1a/1b..4a/4b) + thác nước wtf/twtf 96x96; (2) Bố cục form chuẩn ảnh gốc Ninja School iOS: màn Đăng nhập có checkbox Lưu tài khoản (check.png), màn Hành trang lưới 6x5 màu xanh ngọc tối có viền trắng chọn ô, và màn In-Game 4x HD; (3) Tối ưu Tắt/Ẩn UI Xem Game về 0 FPS GPU: bấm [Ẩn UI · 0 FPS] hoặc [Tắt UI 0FPS] sẽ gỡ hoàn toàn Canvas/TimelineView và dừng hẳn timer 30Hz (0 FPS GPU, tiết kiệm pin tối đa) trong khi toàn bộ phiên game & kết nối TCP Rust vẫn chạy ngầm 100% và bật xem lại tức thì không cần đăng nhập lại."
+            --title "NSOVTIDOL QLTK iOS v2.1.0 (.ipa) — Pure Rust Ultra-Light CMD + Fixed NSOVTIDOL ReLogin + 548 4x HD Assets + 0 FPS" \
+            --notes "Bản nâng cấp v2.1.0 tập trung vào lõi Rust siêu nhẹ cho iOS (~9 MB .ipa, RAM cực thấp) + CMD Terminal thuần Rust + Fix triệt để toàn bộ lỗi ReLogin của NSOVTIDOL: (1) Fix 6 lỗi ReLogin cốt lõi theo chuẩn ZNativeRelogin/Class_dl: đóng TCP socket (shutdown + drop) TRƯỚC khi đếm ngược tránh kẹt phiên 'Tài khoản đang được đăng nhập', kiểm tra lỗi ghi BrokenPipe trên mọi gói gửi, bộ đọc thông báo Server tự nhận biết phạt 900s / chờ XX giây / bảo trì và tự dừng hẳn khi sai mật khẩu/khóa TK, watchdog phát hiện đứt mạng ngầm Wi-Fi<->4G trên iOS (12s active silence / 28s probe / 42s dead) + timeout giai đoạn Auth/Map 30s + fallback CLIENT_OK 10s, backoff chuẩn 5s->10s->15s->25s chỉ reset khi thực sự vào InGame, token ngẫu nhiên mới mỗi lần đăng nhập và nút ReLogin sạch (ngắt socket -> chờ 2s -> vào lại); (2) Bổ sung tab CMD thuần Rust siêu nhẹ (st, sv, start, stop, relogin/rl, auto, reconn, zone/k, chat, hp, mp, map, add, del, log, view, 0fps/hide, help) kèm nút bấm lệnh nhanh 1 chạm."

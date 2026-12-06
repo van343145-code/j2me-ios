@@ -1,12 +1,15 @@
 //! Live multi-threaded NSO TCP session worker with 100% byte-faithful Teamobi/NSOVTIDOL login,
 //! exact -32 extended framing, -28/-101 CLIENT_OK handshake, 30Hz Class_kd physics,
-//! real vData/vMap/vSkill/vItem parsing, dynamic SmallImage fetching, and Auto Reconnect.
+//! real vData/vMap/vSkill/vItem parsing, dynamic SmallImage fetching, and ZNativeRelogin/Class_dl
+//! hardened Auto-ReLogin (immediate socket teardown before cooldown, 900s/cooldown alert parser,
+//! permanent-auth-error halt, 30s stage timeouts, and iOS Wi-Fi/4G silent-drop watchdog).
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::bot::BotState;
 use crate::gamedata::GameDataDb;
@@ -16,11 +19,21 @@ use crate::protocol::*;
 use crate::shared::{FLAG_RECONNECT, ProtocolVersion};
 use crate::world::{FloatText, LiveWorld, NpcDialogState, OtherPlayer, OutgoingAction, SessionPhase, VisualFx, ZoneEntry};
 
+const AUTH_STAGE_TIMEOUT_SECS: u64 = 30;
+const DATA_SYNC_FALLBACK_SECS: u64 = 10;
+const CHAR_TO_MAP_TIMEOUT_SECS: u64 = 30;
+const WATCHDOG_ACTIVE_SILENCE_SECS: u64 = 12;
+const WATCHDOG_KEEPALIVE_PROBE_SECS: u64 = 28;
+const WATCHDOG_KEEPALIVE_DEAD_SECS: u64 = 42;
+
+static TOKEN_NONCE: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Default)]
 struct DataSyncState {
     expected: Option<(u8, u8, u8, u8)>,
     pending_mask: u8, // bit 0=data, 1=map, 2=skill, 3=item
     sent_client_ok: bool,
+    versions_received_at: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -29,8 +42,38 @@ struct AssetFetchTracker {
     requested_mobs: HashSet<i16>,
 }
 
-fn make_numeric_random_token(account_id: u32) -> String {
-    let mut seed: u64 = (account_id as u64).wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlertReloginAction {
+    None,
+    /// Permanent credential/ban/version failure — never spam relogin!
+    StopPermanently(String),
+    /// Server asked us to wait `secs` (or account already logged in / maintenance) — close socket immediately & relogin after `secs`.
+    ForceReloginAfter { secs: u64, reason: String },
+}
+
+#[derive(Default)]
+struct PacketLoopSignals {
+    entered_in_game: bool,
+    entered_char_select: bool,
+    alert_action: AlertReloginAction,
+}
+
+impl Default for AlertReloginAction {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+pub fn make_numeric_random_token(account_id: u32) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let seq = TOKEN_NONCE.fetch_add(1, Ordering::Relaxed);
+    let mut seed: u64 = (account_id as u64)
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(nanos ^ seq.wrapping_mul(0x9E3779B97F4A7C15))
+        .wrapping_add(1442695040888963407);
     let mut out = String::with_capacity(12);
     for _ in 0..12 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -40,8 +83,179 @@ fn make_numeric_random_token(account_id: u32) -> String {
     out
 }
 
+/// Exact `ZNativeRelogin.java` backoff progression: 5s -> 10s -> 15s -> 25s.
+pub fn relogin_backoff_secs(fail_count: u32) -> u64 {
+    match fail_count {
+        0 | 1 => 5,
+        2 => 10,
+        3 => 15,
+        _ => 25,
+    }
+}
+
+fn extract_first_number(text: &str) -> Option<u64> {
+    let mut val: u64 = 0;
+    let mut found = false;
+    for ch in text.chars() {
+        if let Some(d) = ch.to_digit(10) {
+            val = val.saturating_mul(10).saturating_add(d as u64);
+            found = true;
+        } else if found {
+            break;
+        }
+    }
+    if found { Some(val) } else { None }
+}
+
+/// Exact TeaMobi/NSOVTIDOL server alert classifier (matches `ZNativeRelogin.java` penalty/cooldown handling).
+pub fn parse_server_alert_policy(alert: &str) -> AlertReloginAction {
+    let low = alert.to_lowercase();
+
+    // 1. Permanent auth / account lock / version errors -> DO NOT spam relogin!
+    let is_perm_err = low.contains("không chính xác")
+        || low.contains("khong chinh xac")
+        || low.contains("sai mật khẩu")
+        || low.contains("sai mat khau")
+        || low.contains("sai tài khoản")
+        || low.contains("sai tai khoan")
+        || low.contains("bị khóa")
+        || low.contains("bi khoa")
+        || low.contains("không tồn tại")
+        || low.contains("khong ton tai")
+        || low.contains("chưa kích hoạt")
+        || low.contains("phiên bản mới")
+        || low.contains("phien ban moi")
+        || low.contains("tải bản mới")
+        || low.contains("wrong password")
+        || low.contains("account locked");
+    if is_perm_err {
+        return AlertReloginAction::StopPermanently(alert.to_string());
+    }
+
+    // 2. Explicit cooldown / 900s anti-spam penalty ("Vui lòng đợi XX giây", "900s", "chờ 15 giây")
+    let has_wait_hint = low.contains("đợi")
+        || low.contains("doi ")
+        || low.contains("chờ")
+        || low.contains("cho ")
+        || low.contains("quá nhanh")
+        || low.contains("qua nhanh")
+        || low.contains("thử lại sau")
+        || low.contains("thu lai sau")
+        || low.contains("900")
+        || low.contains("wait");
+    if has_wait_hint {
+        if let Some(n) = extract_first_number(&low) {
+            let is_minutes = low.contains("phút") || low.contains("phut") || low.contains("minute");
+            let raw_secs = if is_minutes && n <= 30 { n * 60 } else { n };
+            let secs = raw_secs.saturating_add(2).clamp(5, 960);
+            let reason = if raw_secs >= 600 {
+                format!("Bị phạt {}s · Chờ hết phạt rồi tự vào lại", raw_secs)
+            } else {
+                format!("Server yêu cầu chờ {}s", raw_secs)
+            };
+            return AlertReloginAction::ForceReloginAfter { secs, reason };
+        }
+    }
+
+    // 3. "Tài khoản đang được đăng nhập" / kicked from another device -> close & wait 12s so server clears old session!
+    let is_already_online = low.contains("đang được đăng nhập")
+        || low.contains("dang duoc dang nhap")
+        || low.contains("nơi khác")
+        || low.contains("noi khac")
+        || low.contains("thiết bị khác")
+        || low.contains("đang online")
+        || low.contains("already logged");
+    if is_already_online {
+        return AlertReloginAction::ForceReloginAfter {
+            secs: 12,
+            reason: "TK đang kẹt phiên cũ · Đóng socket chờ 12s rồi ReLogin".into(),
+        };
+    }
+
+    // 4. Server maintenance / overload -> back off 30s cleanly
+    let is_maint = low.contains("bảo trì")
+        || low.contains("bao tri")
+        || low.contains("quá tải")
+        || low.contains("qua tai")
+        || low.contains("đầy")
+        || low.contains("maintenance");
+    if is_maint {
+        return AlertReloginAction::ForceReloginAfter {
+            secs: 30,
+            reason: "Server bảo trì/đầy · Chờ 30s rồi ReLogin".into(),
+        };
+    }
+
+    AlertReloginAction::None
+}
+
+/// Interruptible 200ms-polled countdown sleep that publishes live countdown to `w.status_text`.
+/// Returns `false` if this session generation was superseded or stopped.
+fn sleep_with_countdown(
+    host: &Arc<Mutex<HostRuntime>>,
+    account_id: u32,
+    gen_id: u64,
+    total_secs: u64,
+    prefix: &str,
+) -> bool {
+    if total_secs == 0 {
+        return host.lock().map(|h| h.session_gen(account_id) == gen_id).unwrap_or(false);
+    }
+    let deadline = Instant::now() + Duration::from_secs(total_secs);
+    let mut last_shown_sec = u64::MAX;
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return host.lock().map(|h| h.session_gen(account_id) == gen_id).unwrap_or(false);
+        }
+        let rem_secs = (deadline.saturating_duration_since(now).as_millis() as u64 + 999) / 1000;
+        if rem_secs != last_shown_sec {
+            last_shown_sec = rem_secs;
+            if let Ok(mut h) = host.lock() {
+                if h.session_gen(account_id) != gen_id {
+                    return false;
+                }
+                if let Some(w) = h.worlds.get_mut(&account_id) {
+                    w.status_text = format!("{} ({}s)...", prefix, rem_secs);
+                }
+            } else {
+                return false;
+            }
+        }
+        let step = deadline.saturating_duration_since(now).min(Duration::from_millis(200));
+        thread::sleep(step);
+        if host.lock().map(|h| h.session_gen(account_id) != gen_id).unwrap_or(true) {
+            return false;
+        }
+    }
+}
+
 pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_id: u64) {
+    spawn_session_thread_with_delay(host, account_id, gen_id, 0);
+}
+
+pub fn spawn_session_thread_with_delay(
+    host: Arc<Mutex<HostRuntime>>,
+    account_id: u32,
+    gen_id: u64,
+    initial_delay_secs: u64,
+) {
     thread::spawn(move || {
+        if initial_delay_secs > 0 {
+            if let Ok(mut h) = host.lock() {
+                if h.session_gen(account_id) != gen_id {
+                    return;
+                }
+                if let Some(w) = h.worlds.get_mut(&account_id) {
+                    w.reset_to_offline(format!("Đang ReLogin (chờ {}s)...", initial_delay_secs), SessionPhase::Connecting);
+                    w.push_log(format!("[RELOGIN] Đã đóng socket cũ, chờ {}s rồi kết nối lại...", initial_delay_secs));
+                }
+            }
+            if !sleep_with_countdown(&host, account_id, gen_id, initial_delay_secs, "ReLogin sau") {
+                return;
+            }
+        }
+
         let mut reconnect_attempt: u32 = 0;
 
         loop {
@@ -74,13 +288,17 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
 
             let (acc, srv, proxy, data_root) = setup;
             let t0 = Instant::now();
-            let client_res = NsoTcpClient::connect_and_handshake(&srv.host, srv.port, proxy.as_ref(), 9000);
+            // Handshake timeout 12s matching Class_dl.Z_HANDSHAKE_SILENCE_MS
+            let client_res = NsoTcpClient::connect_and_handshake(&srv.host, srv.port, proxy.as_ref(), 12_000);
 
             let mut client = match client_res {
                 Ok(c) => {
-                    reconnect_attempt = 0;
                     let ping = t0.elapsed().as_millis() as i32;
                     if let Ok(mut h) = host.lock() {
+                        if h.session_gen(account_id) != gen_id {
+                            c.shutdown();
+                            return;
+                        }
                         if let Some(w) = h.worlds.get_mut(&account_id) {
                             w.phase = SessionPhase::Auth;
                             w.ping_ms = ping;
@@ -100,18 +318,11 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                         h.accounts.iter().find(|a| a.id == account_id).map(|a| a.config.has(FLAG_RECONNECT)).unwrap_or(false)
                     };
                     if should_retry {
-                        reconnect_attempt = (reconnect_attempt + 1).min(5);
-                        let wait_sec = 4 * reconnect_attempt as u64;
-                        if let Ok(mut h) = host.lock() {
-                            if let Some(w) = h.worlds.get_mut(&account_id) {
-                                w.status_text = format!("Lỗi kết nối · Tự thử lại sau {}s...", wait_sec);
-                            }
-                        }
-                        for _ in 0..(wait_sec * 5) {
-                            thread::sleep(Duration::from_millis(200));
-                            if host.lock().map(|h| h.session_gen(account_id) != gen_id).unwrap_or(true) {
-                                return;
-                            }
+                        reconnect_attempt = reconnect_attempt.saturating_add(1);
+                        let wait_sec = relogin_backoff_secs(reconnect_attempt);
+                        let prefix = format!("Lỗi kết nối · ReLogin lần {} sau", reconnect_attempt);
+                        if !sleep_with_countdown(&host, account_id, gen_id, wait_sec, &prefix) {
+                            return;
                         }
                         continue;
                     }
@@ -119,10 +330,36 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                 }
             };
 
-            // Exact Class_hj.a() sequence: CLIENT_INFO (-29/-125) then LOGIN (-29/-127) with 12-digit numeric random token!
+            // Exact Class_hj.a() sequence: CLIENT_INFO (-29/-125) then LOGIN (-29/-127) with fresh 12-digit random token!
             let token = make_numeric_random_token(acc.id);
-            let _ = client.send(&build_client_info(acc.version));
-            let _ = client.send(&build_login(&acc.user, &acc.pass, acc.version, &token, srv.server_type));
+            let mut init_write_err: Option<String> = None;
+            if let Err(e) = client.send(&build_client_info(acc.version)) {
+                init_write_err = Some(format!("Gửi CLIENT_INFO lỗi: {}", e));
+            } else if let Err(e) = client.send(&build_login(&acc.user, &acc.pass, acc.version, &token, srv.server_type)) {
+                init_write_err = Some(format!("Gửi LOGIN lỗi: {}", e));
+            }
+
+            if let Some(err_str) = init_write_err {
+                // CRITICAL: Shut down socket BEFORE sleeping so server sees TCP FIN immediately!
+                client.shutdown();
+                drop(client);
+                let should_retry = {
+                    let Ok(mut h) = host.lock() else { return };
+                    if h.session_gen(account_id) != gen_id { return; }
+                    h.set_world_error(account_id, err_str.clone());
+                    h.accounts.iter().find(|a| a.id == account_id).map(|a| a.config.has(FLAG_RECONNECT)).unwrap_or(false)
+                };
+                if should_retry {
+                    reconnect_attempt = reconnect_attempt.saturating_add(1);
+                    let wait_sec = relogin_backoff_secs(reconnect_attempt);
+                    if !sleep_with_countdown(&host, account_id, gen_id, wait_sec, "Gửi Login lỗi · ReLogin sau") {
+                        return;
+                    }
+                    continue;
+                }
+                return;
+            }
+
             if let Ok(mut h) = host.lock() {
                 if let Some(w) = h.worlds.get_mut(&account_id) {
                     w.packets_tx += 2;
@@ -135,13 +372,28 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
             let mut bot = BotState::default();
             let mut last_phys_tick = Instant::now();
             let mut last_bot_tick = Instant::now();
+            let auth_started_at = Instant::now();
+            let mut char_select_at: Option<Instant> = None;
+            let mut in_game = false;
+
+            // Exact Class_dl.java iOS silent network-drop watchdog trackers!
+            let mut last_recv_at = Instant::now();
+            let mut unacked_sends: u32 = 0;
+            let mut unacked_since: Option<Instant> = None;
+            let mut keepalive_probe_sent = false;
+
             let mut disconnect_requested = false;
             let mut conn_lost_msg: Option<String> = None;
+            let mut forced_cooldown_secs: Option<u64> = None;
+            let mut permanent_stop = false;
 
             loop {
                 let pending_actions: Vec<OutgoingAction> = {
                     let Ok(mut h) = host.lock() else { return };
-                    if h.session_gen(account_id) != gen_id { return; }
+                    if h.session_gen(account_id) != gen_id {
+                        client.shutdown();
+                        return;
+                    }
                     let mut out = h.drain_actions(account_id);
 
                     let (auto_on, cfg, map_id) = h.accounts.iter().find(|a| a.id == account_id)
@@ -176,6 +428,22 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                     out
                 };
 
+                // Helper closure for checked sends (never swallow BrokenPipe/ConnectionReset!)
+                macro_rules! send_checked {
+                    ($msg:expr) => {{
+                        if let Err(e) = client.send($msg) {
+                            conn_lost_msg = Some(format!("Mất kết nối khi gửi gói tin: {}", e));
+                            break;
+                        }
+                        if in_game {
+                            unacked_sends = unacked_sends.saturating_add(1);
+                            if unacked_since.is_none() {
+                                unacked_since = Some(Instant::now());
+                            }
+                        }
+                    }};
+                }
+
                 for act in pending_actions {
                     match act {
                         OutgoingAction::Disconnect => {
@@ -183,7 +451,7 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                             break;
                         }
                         OutgoingAction::SelectChar(name) => {
-                            let _ = client.send(&build_select_char(&name));
+                            send_checked!(&build_select_char(&name));
                             if let Ok(mut h) = host.lock() {
                                 if let Some(w) = h.worlds.get_mut(&account_id) {
                                     w.packets_tx += 1;
@@ -193,14 +461,14 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                             }
                         }
                         OutgoingAction::MoveTo(x, y) => {
-                            let _ = client.send(&build_move(x, y));
+                            send_checked!(&build_move(x, y));
                             if let Ok(mut h) = host.lock() {
                                 if let Some(w) = h.worlds.get_mut(&account_id) { w.packets_tx += 1; }
                             }
                         }
                         OutgoingAction::AttackMobs(mobs) => {
                             if !mobs.is_empty() {
-                                let _ = client.send(&build_attack_mobs(&mobs));
+                                send_checked!(&build_attack_mobs(&mobs));
                                 if let Ok(mut h) = host.lock() {
                                     let host_ref = &mut *h;
                                     let db = &host_ref.gamedata;
@@ -216,9 +484,9 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                                 }
                             }
                         }
-                        OutgoingAction::SelectSkill(sid) => { let _ = client.send(&build_select_skill(sid)); }
+                        OutgoingAction::SelectSkill(sid) => { send_checked!(&build_select_skill(sid)); }
                         OutgoingAction::UseSkillSelf(sid) => {
-                            let _ = client.send(&build_use_skill_self(sid));
+                            send_checked!(&build_use_skill_self(sid));
                             if let Ok(mut h) = host.lock() {
                                 if let Some(w) = h.worlds.get_mut(&account_id) {
                                     w.packets_tx += 1;
@@ -227,19 +495,19 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                                 }
                             }
                         }
-                        OutgoingAction::PickItem(iid) => { let _ = client.send(&build_pick_item(iid)); }
-                        OutgoingAction::UseBagItem(idx) => { let _ = client.send(&build_use_item(idx)); }
-                        OutgoingAction::ChangeZone(z) => { let _ = client.send(&build_change_zone(z, -1)); }
-                        OutgoingAction::RequestZones => { let _ = client.send(&build_request_zones()); }
-                        OutgoingAction::EnterWaypoint => { let _ = client.send(&build_enter_waypoint()); }
-                        OutgoingAction::OpenNpc(nid) => { let _ = client.send(&build_open_npc(nid)); }
-                        OutgoingAction::NpcMenuChoice(nid, m, s) => { let _ = client.send(&build_npc_menu_choice(nid, m, s)); }
+                        OutgoingAction::PickItem(iid) => { send_checked!(&build_pick_item(iid)); }
+                        OutgoingAction::UseBagItem(idx) => { send_checked!(&build_use_item(idx)); }
+                        OutgoingAction::ChangeZone(z) => { send_checked!(&build_change_zone(z, -1)); }
+                        OutgoingAction::RequestZones => { send_checked!(&build_request_zones()); }
+                        OutgoingAction::EnterWaypoint => { send_checked!(&build_enter_waypoint()); }
+                        OutgoingAction::OpenNpc(nid) => { send_checked!(&build_open_npc(nid)); }
+                        OutgoingAction::NpcMenuChoice(nid, m, s) => { send_checked!(&build_npc_menu_choice(nid, m, s)); }
                         OutgoingAction::Revive(to_town) => {
-                            if to_town { let _ = client.send(&build_revive_town()); }
-                            else { let _ = client.send(&build_revive_here()); }
+                            if to_town { send_checked!(&build_revive_town()); }
+                            else { send_checked!(&build_revive_here()); }
                         }
                         OutgoingAction::ChatMap(txt) => {
-                            let _ = client.send(&build_chat_map(&txt));
+                            send_checked!(&build_chat_map(&txt));
                             if let Ok(mut h) = host.lock() {
                                 if let Some(w) = h.worlds.get_mut(&account_id) {
                                     let cname = w.char_name.clone();
@@ -247,12 +515,14 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                                 }
                             }
                         }
-                        OutgoingAction::PartyInvite(name) => { let _ = client.send(&build_party_invite(&name)); }
-                        OutgoingAction::PartyAccept(cid) => { let _ = client.send(&build_party_accept(cid)); }
+                        OutgoingAction::PartyInvite(name) => { send_checked!(&build_party_invite(&name)); }
+                        OutgoingAction::PartyAccept(cid) => { send_checked!(&build_party_accept(cid)); }
                     }
                 }
+
                 if disconnect_requested {
                     client.shutdown();
+                    drop(client);
                     if let Ok(mut h) = host.lock() {
                         if let Some(w) = h.worlds.get_mut(&account_id) {
                             w.reset_to_offline("Đã ngắt kết nối".into(), SessionPhase::Offline);
@@ -261,49 +531,158 @@ pub fn spawn_session_thread(host: Arc<Mutex<HostRuntime>>, account_id: u32, gen_
                     return;
                 }
 
+                // Read incoming packets (only if send loop didn't already fail)
                 let mut read_any = false;
-                for _ in 0..32 {
-                    match client.try_recv() {
-                        Ok(Some(msg)) => {
-                            read_any = true;
-                            let followups = handle_incoming_packet(
-                                &host, account_id, acc.version, &acc.char_name, &data_root,
-                                &mut sync_state, &mut asset_tracker, msg.cmd, &msg.payload,
-                            );
-                            for fmsg in followups {
-                                let _ = client.send(&fmsg);
-                                if let Ok(mut h) = host.lock() {
-                                    if let Some(w) = h.worlds.get_mut(&account_id) { w.packets_tx += 1; }
+                if conn_lost_msg.is_none() {
+                    for _ in 0..32 {
+                        match client.try_recv() {
+                            Ok(Some(msg)) => {
+                                read_any = true;
+                                last_recv_at = Instant::now();
+                                unacked_sends = 0;
+                                unacked_since = None;
+                                keepalive_probe_sent = false;
+
+                                let mut sig = PacketLoopSignals::default();
+                                let followups = handle_incoming_packet(
+                                    &host, account_id, acc.version, &acc.char_name, &data_root,
+                                    &mut sync_state, &mut asset_tracker, &mut sig, msg.cmd, &msg.payload,
+                                );
+
+                                if sig.entered_char_select && char_select_at.is_none() {
+                                    char_select_at = Some(Instant::now());
+                                }
+                                if sig.entered_in_game {
+                                    in_game = true;
+                                    // ONLY reset reconnect backoff once actually IN_GAME!
+                                    reconnect_attempt = 0;
+                                }
+
+                                for fmsg in followups {
+                                    if let Err(e) = client.send(&fmsg) {
+                                        conn_lost_msg = Some(format!("Mất kết nối khi phản hồi gói tin: {}", e));
+                                        break;
+                                    }
+                                    if let Ok(mut h) = host.lock() {
+                                        if let Some(w) = h.worlds.get_mut(&account_id) { w.packets_tx += 1; }
+                                    }
+                                }
+                                if conn_lost_msg.is_some() {
+                                    break;
+                                }
+
+                                match sig.alert_action {
+                                    AlertReloginAction::None => {}
+                                    AlertReloginAction::StopPermanently(reason) => {
+                                        permanent_stop = true;
+                                        conn_lost_msg = Some(reason);
+                                        break;
+                                    }
+                                    AlertReloginAction::ForceReloginAfter { secs, reason } => {
+                                        forced_cooldown_secs = Some(secs);
+                                        conn_lost_msg = Some(reason);
+                                        break;
+                                    }
+                                }
+                            }
+                            Ok(None) => break,
+                            Err(e) => {
+                                conn_lost_msg = Some(format!("Mất kết nối TCP: {}", e));
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // Stage timeouts & iOS silent-drop watchdog (exact ZNativeRelogin + Class_dl!)
+                if conn_lost_msg.is_none() {
+                    if !in_game {
+                        // Data sync fallback: if SUB_DATA_VERSIONS arrived >10s ago and CLIENT_OK wasn't sent yet, force it!
+                        if !sync_state.sent_client_ok {
+                            if let Some(vt) = sync_state.versions_received_at {
+                                if vt.elapsed() >= Duration::from_secs(DATA_SYNC_FALLBACK_SECS) {
+                                    sync_state.sent_client_ok = true;
+                                    if let Err(e) = client.send(&build_client_ok()) {
+                                        conn_lost_msg = Some(format!("CLIENT_OK fallback lỗi: {}", e));
+                                    } else if let Ok(mut h) = host.lock() {
+                                        if let Some(w) = h.worlds.get_mut(&account_id) {
+                                            w.packets_tx += 1;
+                                            w.push_log("[RELOGIN] Fallback gửi CLIENT_OK (-28/-101) sau 10s chờ đồng bộ".into());
+                                        }
+                                    }
                                 }
                             }
                         }
-                        Ok(None) => break,
-                        Err(e) => {
-                            conn_lost_msg = Some(format!("Mất kết nối TCP: {}", e));
-                            break;
+
+                        if conn_lost_msg.is_none() {
+                            if let Some(cs_at) = char_select_at {
+                                if cs_at.elapsed() >= Duration::from_secs(CHAR_TO_MAP_TIMEOUT_SECS) {
+                                    conn_lost_msg = Some("Quá thời gian chờ vào Map (30s) · Tự ReLogin".into());
+                                }
+                            } else if auth_started_at.elapsed() >= Duration::from_secs(AUTH_STAGE_TIMEOUT_SECS) {
+                                conn_lost_msg = Some("Quá thời gian chờ đăng nhập (30s) · Tự ReLogin".into());
+                            }
+                        }
+                    } else {
+                        // In-game silent network-drop detection (Wi-Fi <-> 4G blackhole on iOS)
+                        let recv_silence = last_recv_at.elapsed();
+                        let unacked_elapsed = unacked_since.map(|t| t.elapsed()).unwrap_or(Duration::ZERO);
+                        if unacked_sends >= 2
+                            && recv_silence >= Duration::from_secs(WATCHDOG_ACTIVE_SILENCE_SECS)
+                            && unacked_elapsed >= Duration::from_secs(WATCHDOG_ACTIVE_SILENCE_SECS)
+                        {
+                            conn_lost_msg = Some("Phát hiện đứt mạng ngầm (NET_SILENCE 12s) · Tự ReLogin".into());
+                        } else if recv_silence >= Duration::from_secs(WATCHDOG_KEEPALIVE_DEAD_SECS) {
+                            conn_lost_msg = Some("Server im lặng quá 42s (KEEPALIVE_TIMEOUT) · Tự ReLogin".into());
+                        } else if recv_silence >= Duration::from_secs(WATCHDOG_KEEPALIVE_PROBE_SECS) && !keepalive_probe_sent {
+                            keepalive_probe_sent = true;
+                            if let Err(e) = client.send(&build_request_zones()) {
+                                conn_lost_msg = Some(format!("Keepalive probe lỗi: {}", e));
+                            } else if let Ok(mut h) = host.lock() {
+                                if let Some(w) = h.worlds.get_mut(&account_id) {
+                                    w.packets_tx += 1;
+                                }
+                            }
                         }
                     }
                 }
 
                 if let Some(err_str) = conn_lost_msg {
+                    // CRITICAL RELOGIN FIX: ALWAYS tear down old TCP socket BEFORE sleeping so TeaMobi receives FIN immediately!
+                    client.shutdown();
+                    drop(client);
+
                     let should_retry = {
                         let Ok(mut h) = host.lock() else { return };
                         if h.session_gen(account_id) != gen_id { return; }
                         if let Some(w) = h.worlds.get_mut(&account_id) {
                             w.reset_to_offline(err_str.clone(), SessionPhase::Error);
-                            w.push_log(format!("[NET] {}", err_str));
+                            w.push_log(format!("[RELOGIN] {}", err_str));
                         }
                         h.push_global_log(format!("[#{} {}] {}", acc.id, acc.user, err_str));
-                        h.accounts.iter().find(|a| a.id == account_id).map(|a| a.config.has(FLAG_RECONNECT)).unwrap_or(false)
+                        if permanent_stop {
+                            false
+                        } else {
+                            h.accounts.iter().find(|a| a.id == account_id).map(|a| a.config.has(FLAG_RECONNECT)).unwrap_or(false)
+                        }
                     };
+
                     if should_retry {
-                        reconnect_attempt = (reconnect_attempt + 1).min(5);
-                        let wait_sec = 4 * reconnect_attempt as u64;
-                        for _ in 0..(wait_sec * 5) {
-                            thread::sleep(Duration::from_millis(200));
-                            if host.lock().map(|h| h.session_gen(account_id) != gen_id).unwrap_or(true) {
-                                return;
+                        reconnect_attempt = reconnect_attempt.saturating_add(1);
+                        let backoff = relogin_backoff_secs(reconnect_attempt);
+                        let wait_sec = forced_cooldown_secs.map(|s| s.max(backoff)).unwrap_or(backoff);
+                        let prefix = if wait_sec >= 600 {
+                            "Bị phạt 900s · ReLogin sau".to_string()
+                        } else {
+                            format!("ReLogin lần {} sau", reconnect_attempt)
+                        };
+                        if let Ok(mut h) = host.lock() {
+                            if let Some(w) = h.worlds.get_mut(&account_id) {
+                                w.push_log(format!("[RELOGIN] Đã ngắt socket sạch · chờ {}s rồi đăng nhập lại (lần {})", wait_sec, reconnect_attempt));
                             }
+                        }
+                        if !sleep_with_countdown(&host, account_id, gen_id, wait_sec, &prefix) {
+                            return;
                         }
                         break;
                     }
@@ -446,13 +825,13 @@ fn handle_incoming_packet(
     data_root: &Path,
     sync: &mut DataSyncState,
     tracker: &mut AssetFetchTracker,
+    sig: &mut PacketLoopSignals,
     cmd: i8,
     payload: &[u8],
 ) -> Vec<NsoMessage> {
     let mut replies = Vec::new();
     let Ok(mut h) = host.lock() else { return replies };
     let mut global_note: Option<String> = None;
-    // Exact Class_cn.i(): V217 (ed=1) and V251 (ed=2) both use 16-bit mob template IDs; only V188 (ed=0) uses 8-bit!
     let is_new_proto = version != ProtocolVersion::V188;
 
     // 1. Handle shared GameData packets (-28 / -123, -122, -121, -120, -119) -> triggers CLIENT_OK (-28/-101)!
@@ -467,6 +846,7 @@ fn handle_incoming_packet(
                 sync.expected = Some((vd, vm, vs, vi));
                 sync.pending_mask = 0;
                 sync.sent_client_ok = false;
+                sync.versions_received_at = Some(Instant::now());
 
                 if h.gamedata.v_data != Some(vd) || h.gamedata.small_imgs.is_empty() {
                     sync.pending_mask |= 1 << 0;
@@ -608,9 +988,13 @@ fn handle_incoming_packet(
                         if let Some(chars) = parse_char_list(payload) {
                             w.char_slots = chars.clone();
                             w.phase = SessionPhase::CharSelect;
+                            sig.entered_char_select = true;
                             if chars.is_empty() {
                                 w.status_text = "Tài khoản chưa tạo nhân vật trên Server này".into();
                                 w.push_log("[CHAR] Danh sách nhân vật trống (0 NV)".into());
+                                sig.alert_action = AlertReloginAction::StopPermanently(
+                                    "Tài khoản chưa tạo nhân vật trên Server này".into(),
+                                );
                             } else {
                                 let target = if !preferred_char.is_empty() {
                                     chars.iter().find(|c| c.name.eq_ignore_ascii_case(preferred_char)).unwrap_or(&chars[0])
@@ -661,6 +1045,7 @@ fn handle_incoming_packet(
             }
             CMD_MAP_INFO => {
                 if let Some(info) = parse_map_info(payload, is_new_proto) {
+                    sig.entered_in_game = true;
                     w.phase = SessionPhase::InGame;
                     w.is_map_preview = false;
                     w.map_id = info.map_id;
@@ -857,8 +1242,6 @@ fn handle_incoming_packet(
                 }
             }
             CMD_NPC_CHAT => {
-                // Exact Class_at.java:8116 (CMD 38 = overhead NPC bubble, NEVER a modal dialog!).
-                // Also suppress Teamobi's Avatar Musik / promo spam just like VTMobilePolicy!
                 let mut r = NsoReader::new(payload);
                 let npc_id = r.read_i16().unwrap_or(0);
                 let text = r.read_utf().unwrap_or_default();
@@ -913,6 +1296,7 @@ fn handle_incoming_packet(
                     w.push_chat(format!("[Server] {}", alert));
                     w.push_log(format!("[ALERT] {}", alert));
                     global_note = Some(format!("[SV #{}] {}", account_id, alert));
+                    sig.alert_action = parse_server_alert_policy(&alert);
                 }
             }
             CMD_NOT_LOGIN => {
@@ -923,6 +1307,7 @@ fn handle_incoming_packet(
                         w.status_text = txt.clone();
                         w.push_log(format!("[LOGIN sub={}] {}", sub, txt));
                         global_note = Some(format!("[LOGIN #{}] {}", account_id, txt));
+                        sig.alert_action = parse_server_alert_policy(&txt);
                     }
                 }
             }
@@ -942,4 +1327,49 @@ fn handle_incoming_packet(
         h.push_global_log(note);
     }
     replies
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_relogin_alert_policy_cooldowns_and_perm_errors() {
+        assert_eq!(
+            parse_server_alert_policy("Vui lòng đợi 15 giây để đăng nhập lại."),
+            AlertReloginAction::ForceReloginAfter {
+                secs: 17,
+                reason: "Server yêu cầu chờ 15s".into(),
+            }
+        );
+        match parse_server_alert_policy("Bạn đăng nhập quá nhanh, vui lòng chờ 900 giây!") {
+            AlertReloginAction::ForceReloginAfter { secs, .. } => assert_eq!(secs, 902),
+            other => panic!("Expected 900s penalty cooldown, got {:?}", other),
+        }
+        match parse_server_alert_policy("Tài khoản đang được đăng nhập tại thiết bị khác") {
+            AlertReloginAction::ForceReloginAfter { secs, .. } => assert_eq!(secs, 12),
+            other => panic!("Expected 12s already-logged-in cooldown, got {:?}", other),
+        }
+        match parse_server_alert_policy("Tài khoản hoặc mật khẩu không chính xác!") {
+            AlertReloginAction::StopPermanently(_) => {}
+            other => panic!("Expected StopPermanently on wrong password, got {:?}", other),
+        }
+        assert_eq!(parse_server_alert_policy("Chào mừng bạn đến với Ninja School"), AlertReloginAction::None);
+    }
+
+    #[test]
+    fn test_relogin_backoff_and_fresh_tokens() {
+        assert_eq!(relogin_backoff_secs(1), 5);
+        assert_eq!(relogin_backoff_secs(2), 10);
+        assert_eq!(relogin_backoff_secs(3), 15);
+        assert_eq!(relogin_backoff_secs(4), 25);
+        assert_eq!(relogin_backoff_secs(9), 25);
+
+        let t1 = make_numeric_random_token(1);
+        let t2 = make_numeric_random_token(1);
+        assert_eq!(t1.len(), 12);
+        assert_eq!(t2.len(), 12);
+        assert!(t1.chars().all(|c| c.is_ascii_digit()));
+        assert_ne!(t1, t2);
+    }
 }

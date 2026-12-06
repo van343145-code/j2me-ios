@@ -33,7 +33,7 @@ struct ContentView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 NsoPixelText(
-                                    text: "NSO iOS HD - QLTK v2.0.0",
+                                    text: "NSO iOS HD - QLTK v2.1.0",
                                     font: .tahoma7White,
                                     outline: .tahoma7Black,
                                     scale: 1.05
@@ -118,6 +118,10 @@ struct ContentView: View {
                             bridge.openOfflineMapViewer(mapId: 10)
                         }
 
+                        NsoMenuPlateButton(title: "CMD Rust Siêu Nhẹ (0 FPS)", highlighted: false) {
+                            activePanel = 4
+                        }
+
                         NsoMenuPlateButton(title: "Cấu Hình Auto (MainForm)", highlighted: false) {
                             activePanel = 1
                         }
@@ -151,16 +155,19 @@ struct ContentView: View {
                     NsoWoodPanel(titleBadge: "NSO iOS HD - QLTK", contentPadding: 8) {
                         VStack(spacing: 6) {
                             HStack(spacing: 4) {
-                                NsoCloudButton(title: "Tài khoản", selected: activePanel == 0, fontSize: 10.5, height: 26, expand: true) {
+                                NsoCloudButton(title: "TK", selected: activePanel == 0, fontSize: 10, height: 26, expand: true) {
                                     activePanel = 0
                                 }
-                                NsoCloudButton(title: "Auto Setup", selected: activePanel == 1, fontSize: 10.5, height: 26, expand: true) {
+                                NsoCloudButton(title: "CMD", selected: activePanel == 4, fontSize: 10, height: 26, expand: true) {
+                                    activePanel = 4
+                                }
+                                NsoCloudButton(title: "Auto", selected: activePanel == 1, fontSize: 10, height: 26, expand: true) {
                                     activePanel = 1
                                 }
-                                NsoCloudButton(title: "Proxy", selected: activePanel == 2, fontSize: 10.5, height: 26, expand: true) {
+                                NsoCloudButton(title: "Proxy", selected: activePanel == 2, fontSize: 10, height: 26, expand: true) {
                                     activePanel = 2
                                 }
-                                NsoCloudButton(title: "Server", selected: activePanel == 3, fontSize: 10.5, height: 26, expand: true) {
+                                NsoCloudButton(title: "Server", selected: activePanel == 3, fontSize: 10, height: 26, expand: true) {
                                     activePanel = 3
                                 }
                             }
@@ -169,6 +176,8 @@ struct ContentView: View {
                             ZStack {
                                 if activePanel == 0 {
                                     AccountsScreen(bridge: bridge, onToast: flashToast)
+                                } else if activePanel == 4 {
+                                    CmdScreen(bridge: bridge, isSleepOLED: $isSleepOLED, onToast: flashToast)
                                 } else if activePanel == 1 {
                                     GlobalConfigScreen(bridge: bridge, onToast: flashToast)
                                 } else if activePanel == 2 {

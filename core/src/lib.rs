@@ -1,4 +1,5 @@
 pub mod bot;
+pub mod cmd;
 pub mod ffi;
 pub mod gamedata;
 pub mod host;

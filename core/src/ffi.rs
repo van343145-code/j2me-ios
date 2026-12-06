@@ -141,6 +141,31 @@ pub extern "C" fn nso_account_stop(id: u32) {
 }
 
 #[no_mangle]
+pub extern "C" fn nso_account_relogin(id: u32) {
+    HostRuntime::relogin_account(&host(), id);
+}
+
+#[no_mangle]
+pub extern "C" fn nso_accounts_relogin_selected() -> u32 {
+    let shared = host();
+    let ids: Vec<u32> = shared
+        .lock()
+        .map(|h| h.accounts.iter().filter(|a| a.selected).map(|a| a.id).collect())
+        .unwrap_or_default();
+    let n = ids.len() as u32;
+    for id in ids {
+        HostRuntime::relogin_account(&shared, id);
+    }
+    n
+}
+
+#[no_mangle]
+pub extern "C" fn nso_cmd_exec(cmd_line: *const c_char) -> *mut c_char {
+    let res = crate::cmd::execute_cmd(&host(), &cstr(cmd_line));
+    to_cptr(res.to_json())
+}
+
+#[no_mangle]
 pub extern "C" fn nso_account_toggle_auto(id: u32) {
     if let Ok(mut h) = host().lock() { h.toggle_auto(id); }
 }

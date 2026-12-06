@@ -245,9 +245,9 @@ struct SettingsScreen: View {
 
                 NsoSectionHeader(title: "Thông tin bản dựng")
                 NsoEntryRow {
-                    NsoOutlinedLabel(text: "NSOVTIDOL QLTK v2.0.0 (Build 11)", size: 11, color: NsoPalette.goldTitle)
+                    NsoOutlinedLabel(text: "NSOVTIDOL QLTK v2.1.0 (Build 12)", size: 11, color: NsoPalette.goldTitle)
                     Spacer()
-                    Text("Official iOS 4x HD Assets + 0 FPS Hide-UI")
+                    Text("Rust Core + CMD + Hardened ReLogin + 0 FPS")
                         .font(.system(size: 10))
                         .foregroundColor(NsoPalette.creamText)
                 }

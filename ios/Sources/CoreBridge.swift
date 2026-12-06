@@ -96,6 +96,11 @@ struct HostStateModel: Codable {
     let logs: [String]
 }
 
+struct CmdExecResponseModel: Codable {
+    let out: String
+    let ui: String
+}
+
 // MARK: - Real GameData SmallImage & PartInfo Viewer Models
 
 struct SmallRectModel: Codable {
@@ -597,12 +602,55 @@ final class CoreBridge: ObservableObject {
 
     func startAccount(_ id: UInt32) { nso_account_start(id); refreshHost() }
     func stopAccount(_ id: UInt32) { nso_account_stop(id); refreshHost() }
+    func reloginAccount(_ id: UInt32) { nso_account_relogin(id); refreshHost() }
     func toggleAuto(_ id: UInt32) { nso_account_toggle_auto(id); refreshHost() }
     func setSelect(_ id: UInt32, _ selected: Bool) { nso_account_set_select(id, selected); refreshHost() }
     func selectAll(_ selected: Bool) { nso_accounts_select_all(selected); refreshHost() }
 
     @discardableResult func startSelected() -> UInt32 { let n = nso_accounts_start_selected(); refreshHost(); return n }
     @discardableResult func stopSelected() -> UInt32 { let n = nso_accounts_stop_selected(); refreshHost(); return n }
+    @discardableResult func reloginSelected() -> UInt32 { let n = nso_accounts_relogin_selected(); refreshHost(); return n }
+
+    @Published var cmdLines: [String] = [
+        "[RUST CMD] Lõi NSOVTIDOL Rust siêu nhẹ sẵn sàng (0 FPS headless).",
+        "Gõ 'help' hoặc chạm nút lệnh nhanh ở trên (st, start all, rl all, sv, 0fps...)."
+    ]
+
+    @discardableResult
+    func execCmd(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let jsonStr: String
+        if let ptr = trimmed.withCString({ nso_cmd_exec($0) }) {
+            jsonStr = String(cString: ptr)
+            nso_core_free_str(ptr)
+        } else {
+            jsonStr = "{\"out\":\"Lỗi gọi Rust CMD\",\"ui\":\"\"}"
+        }
+        var outText = jsonStr
+        var uiAction = ""
+        if let data = jsonStr.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(CmdExecResponseModel.self, from: data) {
+            outText = decoded.out
+            uiAction = decoded.ui
+        }
+        if uiAction == "clear" {
+            cmdLines = ["[RUST CMD] Đã xóa màn hình."]
+        } else {
+            cmdLines.append("$ \(trimmed)")
+            for line in outText.components(separatedBy: "\n") {
+                cmdLines.append(line)
+            }
+            if cmdLines.count > 160 {
+                cmdLines.removeFirst(cmdLines.count - 160)
+            }
+        }
+        if uiAction.hasPrefix("view:"), let idVal = UInt32(uiAction.dropFirst(5)) {
+            openViewer(accountId: idVal)
+        }
+        refreshHost()
+        return uiAction
+    }
     @discardableResult func setAutoSelected(_ on: Bool) -> UInt32 { let n = nso_accounts_auto_selected(on); refreshHost(); return n }
     @discardableResult func groupSelected(_ name: String) -> UInt32 { let n = name.withCString { nso_accounts_group_selected($0) }; refreshHost(); return n }
     @discardableResult func deleteSelected() -> UInt32 { let n = nso_accounts_delete_selected(); refreshHost(); return n }

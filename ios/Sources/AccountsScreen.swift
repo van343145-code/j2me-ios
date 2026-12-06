@@ -99,6 +99,10 @@ struct AccountsScreen: View {
                                     let n = bridge.stopSelected()
                                     onToast("Đã dừng \(n) nick")
                                 }
+                                NsoCloudButton(title: "↻ ReLogin", selected: false, textColor: NsoPalette.yellowInput, fontSize: 10.5, height: 24) {
+                                    let n = bridge.reloginSelected()
+                                    onToast("Đang ReLogin sạch \(n) nick...")
+                                }
                                 NsoCloudButton(title: "Auto Bật", selected: false, fontSize: 10.5, height: 24) {
                                     let n = bridge.setAutoSelected(true)
                                     onToast("Đã bật Auto \(n) nick")
@@ -381,6 +385,17 @@ struct AccountsScreen: View {
                     expand: true
                 ) {
                     bridge.toggleAuto(acc.id)
+                }
+
+                NsoCloudButton(
+                    title: "↻ RL",
+                    selected: false,
+                    textColor: NsoPalette.yellowInput,
+                    fontSize: 10.5,
+                    height: 26
+                ) {
+                    bridge.reloginAccount(acc.id)
+                    onToast("Đang ReLogin sạch \(acc.user)...")
                 }
 
                 NsoCloudButton(
